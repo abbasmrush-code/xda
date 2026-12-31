@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { Maximize2, Pencil, Printer, Share2, X, ZoomIn, ZoomOut } from 'lucide-react';
+import { ArrowRight, Maximize2, Pencil, Printer, Share2, ZoomIn, ZoomOut } from 'lucide-react';
 import type { A4Page, ShareTarget, ViewerTarget } from '../types';
 import { paginateDocument, paginateResearch } from '../lib/a4Pagination';
 import { schedulePrintAfterPaint } from '../lib/shareFile';
@@ -77,10 +77,12 @@ export function A4Viewer({ target, onClose, onEdit, onPrintPages, onShare }: A4V
           <button
             type="button"
             onClick={onClose}
-            className="inline-flex min-h-[40px] min-w-[40px] items-center justify-center rounded-xl bg-white/10 text-white transition-colors hover:bg-white/20"
-            aria-label="إغلاق المعاينة"
+            className="inline-flex min-h-[40px] items-center gap-1 rounded-xl bg-white/15 px-2.5 text-xs font-extrabold text-white transition-colors hover:bg-white/25"
+            aria-label="رجوع"
+            title="رجوع"
           >
-            <X className="h-5 w-5" />
+            <ArrowRight className="h-4 w-4" />
+            <span>رجوع</span>
           </button>
           <div className="min-w-0">
             <h2 className="truncate text-sm font-bold text-white sm:text-base">{title}</h2>

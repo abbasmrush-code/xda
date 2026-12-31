@@ -156,3 +156,66 @@ export async function writeNfcShareTag(title: string, text: string): Promise<voi
     records: [{ recordType: 'text', data: payload }],
   });
 }
+
+/**
+ * Opens the device rear camera by default across all app camera features.
+ * Tries exact 'environment' constraints first, then falls back cleanly on devices without a rear lens.
+ */
+export async function openRearCameraStream(): Promise<MediaStream> {
+  if (typeof navigator === 'undefined' || !navigator.mediaDevices?.getUserMedia) {
+    throw new Error('UNSUPPORTED');
+  }
+
+  try {
+    return await navigator.mediaDevices.getUserMedia({
+      video: {
+        facingMode: { exact: 'environment' },
+        width: { ideal: 1920 },
+        height: { ideal: 1080 },
+      },
+      audio: false,
+    });
+  } catch {
+    // Fallback 1: rear camera without resolution constraints
+  }
+
+  try {
+    return await navigator.mediaDevices.getUserMedia({
+      video: { facingMode: { exact: 'environment' } },
+      audio: false,
+    });
+  } catch {
+    // Fallback 2: enumerate devices and pick rear camera by label if available
+  }
+
+  try {
+    const devices = await navigator.mediaDevices.enumerateDevices?.();
+    const rear = devices?.find(
+      (d) =>
+        d.kind === 'videoinput' &&
+        /back|rear|environment|خلف/i.test(d.label || '')
+    );
+    if (rear?.deviceId) {
+      return await navigator.mediaDevices.getUserMedia({
+        video: {
+          deviceId: { exact: rear.deviceId },
+          width: { ideal: 1920 },
+          height: { ideal: 1080 },
+        },
+        audio: false,
+      });
+    }
+  } catch {
+    // Continue to ideal fallback
+  }
+
+  return navigator.mediaDevices.getUserMedia({
+    video: {
+      facingMode: { ideal: 'environment' },
+      width: { ideal: 1920 },
+      height: { ideal: 1080 },
+    },
+    audio: false,
+  });
+}
+

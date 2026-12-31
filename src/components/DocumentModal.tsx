@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { Eye, Printer, Share2, Trash2, X } from 'lucide-react';
+import { ArrowRight, Eye, Printer, Share2, Trash2 } from 'lucide-react';
 import type { DocumentCategory, ShareTarget, StudyDocument } from '../types';
 import { createId } from '../lib/db';
 
@@ -130,18 +130,22 @@ export function DocumentModal({
         onSubmit={handleSubmit}
         className="flex max-h-[92vh] w-full max-w-2xl flex-col rounded-t-3xl border border-[var(--outline-variant)] bg-[var(--surface-card)] text-[var(--on-surface)] shadow-2xl sm:rounded-2xl"
       >
-        <div className="flex items-center justify-between border-b border-[var(--outline-subtle)] px-5 py-4">
-          <h2 id="doc-modal-title" className="text-base font-bold">
-            {initialDoc ? 'تعديل الملف' : 'إضافة ملف جديد'}
-          </h2>
-          <button
-            type="button"
-            onClick={onClose}
-            className="inline-flex min-h-[40px] min-w-[40px] items-center justify-center rounded-full bg-[var(--surface-low)] text-[var(--on-surface-variant)] transition-colors hover:bg-[var(--surface-container)]"
-            aria-label="إغلاق"
-          >
-            <X className="h-5 w-5" />
-          </button>
+        <div className="flex items-center justify-between gap-2 border-b border-[var(--outline-subtle)] px-5 py-4">
+          <div className="flex items-center gap-2.5">
+            <button
+              type="button"
+              onClick={onClose}
+              className="inline-flex min-h-[38px] items-center gap-1 rounded-xl bg-[var(--surface-low)] px-2.5 text-xs font-extrabold text-[var(--on-surface)] transition-colors hover:bg-[var(--surface-container)]"
+              aria-label="رجوع"
+              title="رجوع"
+            >
+              <ArrowRight className="h-4 w-4" />
+              <span>رجوع</span>
+            </button>
+            <h2 id="doc-modal-title" className="text-base font-bold">
+              {initialDoc ? 'تعديل الملف' : 'إضافة ملف جديد'}
+            </h2>
+          </div>
         </div>
 
         <div className="flex-1 space-y-4 overflow-y-auto px-5 py-4">

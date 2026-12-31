@@ -4,6 +4,7 @@ import { PDFDocument } from 'pdf-lib';
 import type { PDFDocumentProxy } from 'pdfjs-dist';
 import {
   ArrowDown,
+  ArrowRight,
   ArrowUp,
   Download,
   FileText,
@@ -434,10 +435,12 @@ export function PdfDesignerModal({
             <button
               type="button"
               onClick={handleClose}
-              className="inline-flex min-h-[40px] min-w-[40px] items-center justify-center rounded-xl bg-[var(--surface-low)] text-[var(--on-surface-variant)] hover:bg-[var(--surface-container)]"
-              aria-label="إغلاق مصمم PDF"
+              className="inline-flex min-h-[40px] items-center gap-1 rounded-xl bg-[var(--surface-low)] px-2.5 text-xs font-extrabold text-[var(--on-surface)] transition-colors hover:bg-[var(--surface-container)]"
+              aria-label="رجوع"
+              title="رجوع"
             >
-              <X className="h-5 w-5" />
+              <ArrowRight className="h-4 w-4" />
+              <span>رجوع</span>
             </button>
             <h2 className="text-sm font-extrabold sm:text-base">تصميم PDF</h2>
           </div>

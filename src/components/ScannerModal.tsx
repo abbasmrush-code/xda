@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { PDFDocument } from 'pdf-lib';
 import {
   ArrowDown,
+  ArrowRight,
   ArrowUp,
   Camera,
   Check,
@@ -20,13 +21,13 @@ import {
   Share2,
   ShieldCheck,
   Sparkles,
-  SwitchCamera,
   Trash2,
   X,
 } from 'lucide-react';
 import type { ShareTarget } from '../types';
 import { toArabicDigits } from '../lib/researchStructure';
 import { printPdfBytes, triggerDownload } from '../lib/shareFile';
+import { openRearCameraStream } from '../lib/permissions';
 import {
   applyScanFilterToCanvas,
   DEFAULT_MANUAL_QUAD,
@@ -181,7 +182,6 @@ export function ScannerModal({
   const [pages, setPages] = useState<ScannedPage[]>([]);
   const [selectedPageIdx, setSelectedPageIdx] = useState<number>(0);
   const [mode, setMode] = useState<'camera' | 'review'>('camera');
-  const [facingMode, setFacingMode] = useState<'environment' | 'user'>('environment');
   const [cameraActive, setCameraActive] = useState(false);
   const [cameraError, setCameraError] = useState<string | null>(null);
   const [defaultFilter, setDefaultFilter] = useState<ScanFilter>('premium');
@@ -222,40 +222,30 @@ export function ScannerModal({
     setCameraActive(false);
   }, []);
 
-  const startCamera = useCallback(
-    async (facing: 'environment' | 'user') => {
-      stopCamera();
-      setCameraError(null);
-      if (!cameraGranted) {
-        setCameraError('تم رفض إذن الكاميرا — فعّل الإذن من إدارة الأذونات لاستخدام الكاميرا المباشرة.');
-        return;
+  const startCamera = useCallback(async () => {
+    stopCamera();
+    setCameraError(null);
+    if (!cameraGranted) {
+      setCameraError('تم رفض إذن الكاميرا — فعّل الإذن من إدارة الأذونات لاستخدام الكاميرا المباشرة.');
+      return;
+    }
+    if (typeof navigator === 'undefined' || !navigator.mediaDevices?.getUserMedia) {
+      setCameraError('الكاميرا المباشرة غير متاحة في هذا المتصفح.');
+      return;
+    }
+    try {
+      const stream = await openRearCameraStream();
+      streamRef.current = stream;
+      if (videoRef.current) {
+        videoRef.current.srcObject = stream;
+        await videoRef.current.play().catch(() => {});
       }
-      if (typeof navigator === 'undefined' || !navigator.mediaDevices?.getUserMedia) {
-        setCameraError('الكاميرا المباشرة غير متاحة في هذا المتصفح — يمكنك اختيار صور من الجهاز.');
-        return;
-      }
-      try {
-        const stream = await navigator.mediaDevices.getUserMedia({
-          video: {
-            facingMode: { ideal: facing },
-            width: { ideal: 1920 },
-            height: { ideal: 1080 },
-          },
-          audio: false,
-        });
-        streamRef.current = stream;
-        if (videoRef.current) {
-          videoRef.current.srcObject = stream;
-          await videoRef.current.play().catch(() => {});
-        }
-        setCameraActive(true);
-      } catch {
-        setCameraError('تعذّر تشغيل الكاميرا — تأكد من منح إذن الكاميرا في المتصفح أو استورد صوراً.');
-        setCameraActive(false);
-      }
-    },
-    [stopCamera, cameraGranted]
-  );
+      setCameraActive(true);
+    } catch {
+      setCameraError('تعذّر تشغيل الكاميرا الخلفية — تأكد من منح إذن الكاميرا في المتصفح.');
+      setCameraActive(false);
+    }
+  }, [stopCamera, cameraGranted]);
 
   useEffect(() => {
     if (!open) {
@@ -267,7 +257,7 @@ export function ScannerModal({
       return;
     }
     if (mode === 'camera') {
-      void startCamera(facingMode);
+      void startCamera();
     } else {
       stopCamera();
       setLiveQuad(null);
@@ -277,16 +267,17 @@ export function ScannerModal({
     return () => {
       stopCamera();
     };
-  }, [open, mode, facingMode, startCamera, stopCamera]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [open, mode, startCamera, stopCamera]);
 
   useEffect(() => {
-    if (open && onCaptureConfirm) {
+    if (!open) return;
+    setEditingCorners(false);
+    setReplacePageId(null);
+    setMode('camera');
+    setErrorMsg(null);
+    if (onCaptureConfirm) {
       setPages([]);
       setSelectedPageIdx(0);
-      setReplacePageId(null);
-      setEditingCorners(false);
-      setMode('camera');
-      setErrorMsg(null);
     }
   }, [open, onCaptureConfirm]);
 
@@ -873,11 +864,21 @@ export function ScannerModal({
         <div className="flex items-center gap-2.5">
           <button
             type="button"
-            onClick={handleClose}
-            className="inline-flex min-h-[40px] min-w-[40px] items-center justify-center rounded-xl bg-[var(--surface-low)] text-[var(--on-surface-variant)] hover:bg-[var(--surface-container)]"
-            aria-label="إغلاق الماسح الضوئي"
+            onClick={() => {
+              if (editingCorners) {
+                setEditingCorners(false);
+              } else if (mode === 'review') {
+                setMode('camera');
+              } else {
+                handleClose();
+              }
+            }}
+            className="inline-flex min-h-[40px] items-center gap-1 rounded-xl bg-[var(--surface-low)] px-2.5 text-xs font-extrabold text-[var(--on-surface)] transition-colors hover:bg-[var(--surface-container)]"
+            aria-label="رجوع"
+            title="رجوع"
           >
-            <X className="h-5 w-5" />
+            <ArrowRight className="h-4 w-4" />
+            <span>رجوع</span>
           </button>
           <div className="flex items-center gap-2">
             <ScanLine className="h-5 w-5 text-[var(--primary)]" />
@@ -1041,71 +1042,22 @@ export function ScannerModal({
                 <p className="max-w-xs text-xs font-bold leading-relaxed text-white/85">
                   {cameraError || 'جاري تشغيل الكاميرا...'}
                 </p>
-                <div className="flex flex-wrap items-center justify-center gap-2">
-                  {!cameraGranted ? (
-                    <button
-                      type="button"
-                      onClick={onOpenPermissions}
-                      className="inline-flex min-h-[42px] items-center gap-1.5 rounded-xl bg-[#9e1b32] px-4 text-xs font-bold text-white hover:bg-[#7d1426]"
-                    >
-                      <ShieldCheck className="h-4 w-4" />
-                      <span>إدارة وتفعيل إذن الكاميرا</span>
-                    </button>
-                  ) : (
-                    <label className="inline-flex min-h-[42px] cursor-pointer items-center gap-1.5 rounded-xl bg-[#9e1b32] px-4 text-xs font-bold text-white hover:bg-[#7d1426]">
-                      <Camera className="h-4 w-4" />
-                      <span>التقاط بكاميرا الجهاز</span>
-                      <input
-                        type="file"
-                        accept="image/*"
-                        capture="environment"
-                        className="hidden"
-                        onChange={(e) => {
-                          void handleImportFiles(e.target.files);
-                          e.target.value = '';
-                        }}
-                      />
-                    </label>
-                  )}
-
-                  <label className="inline-flex min-h-[42px] cursor-pointer items-center gap-1.5 rounded-xl border border-white/30 bg-white/10 px-4 text-xs font-bold text-white hover:bg-white/20">
-                    <ImagePlus className="h-4 w-4" />
-                    <span>اختيار صور</span>
-                    <input
-                      type="file"
-                      accept="image/*,.png,.jpg,.jpeg,.webp"
-                      multiple
-                      className="hidden"
-                      onChange={(e) => {
-                        void handleImportFiles(e.target.files);
-                        e.target.value = '';
-                      }}
-                    />
-                  </label>
-                </div>
+                {!cameraGranted && (
+                  <button
+                    type="button"
+                    onClick={onOpenPermissions}
+                    className="inline-flex min-h-[42px] items-center gap-1.5 rounded-xl bg-[#9e1b32] px-4 text-xs font-bold text-white hover:bg-[#7d1426]"
+                  >
+                    <ShieldCheck className="h-4 w-4" />
+                    <span>إدارة وتفعيل إذن الكاميرا</span>
+                  </button>
+                )}
               </div>
             )}
           </div>
 
-          {/* Camera Bottom Controls */}
-          <div className="mt-4 flex w-full max-w-xl items-center justify-between gap-4 px-2">
-            <label
-              className="inline-flex h-12 w-12 cursor-pointer items-center justify-center rounded-full bg-white/12 text-white transition-colors hover:bg-white/25"
-              title="استيراد صور"
-            >
-              <ImagePlus className="h-5 w-5" />
-              <input
-                type="file"
-                accept="image/*,.png,.jpg,.jpeg,.webp"
-                multiple
-                className="hidden"
-                onChange={(e) => {
-                  void handleImportFiles(e.target.files);
-                  e.target.value = '';
-                }}
-              />
-            </label>
-
+          {/* Camera Bottom Control: Shutter Button Only */}
+          <div className="mt-4 flex w-full max-w-xl items-center justify-center px-2">
             <button
               type="button"
               disabled={!cameraActive || isDetecting || !cameraGranted}
@@ -1114,17 +1066,6 @@ export function ScannerModal({
               className="flex h-16 w-16 items-center justify-center rounded-full border-4 border-white bg-[#9e1b32] shadow-lg transition-transform hover:scale-105 active:scale-95 disabled:opacity-40"
             >
               <span className="h-11 w-11 rounded-full border-2 border-white/60" />
-            </button>
-
-            <button
-              type="button"
-              disabled={!cameraGranted}
-              onClick={() => setFacingMode((m) => (m === 'environment' ? 'user' : 'environment'))}
-              title="تبديل الكاميرا"
-              aria-label="تبديل الكاميرا"
-              className="inline-flex h-12 w-12 items-center justify-center rounded-full bg-white/12 text-white transition-colors hover:bg-white/25 disabled:opacity-35"
-            >
-              <SwitchCamera className="h-5 w-5" />
             </button>
           </div>
         </div>

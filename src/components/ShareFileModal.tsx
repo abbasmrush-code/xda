@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import {
+  ArrowRight,
   Check,
   Copy,
   Download,
@@ -375,9 +376,19 @@ export function ShareFileModal({
       >
         <div className="max-h-[90vh] w-full max-w-md space-y-4 overflow-y-auto rounded-t-3xl border border-[var(--outline-variant)] bg-[var(--surface-card)] p-5 text-[var(--on-surface)] shadow-2xl sm:rounded-2xl">
           {/* Header */}
-          <div className="flex items-start justify-between gap-3">
-            <div className="flex min-w-0 items-center gap-3">
-              <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-2xl bg-[var(--surface-variant)] text-[var(--primary)]">
+          <div className="flex items-center justify-between gap-2">
+            <div className="flex min-w-0 items-center gap-2.5">
+              <button
+                type="button"
+                onClick={onClose}
+                className="inline-flex min-h-[38px] shrink-0 items-center gap-1 rounded-xl bg-[var(--surface-low)] px-2.5 text-xs font-extrabold text-[var(--on-surface)] transition-colors hover:bg-[var(--surface-container)]"
+                aria-label="رجوع"
+                title="رجوع"
+              >
+                <ArrowRight className="h-4 w-4" />
+                <span>رجوع</span>
+              </button>
+              <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-[var(--surface-variant)] text-[var(--primary)]">
                 <Share2 className="h-5 w-5" />
               </span>
               <div className="min-w-0">
@@ -389,14 +400,6 @@ export function ShareFileModal({
                 </p>
               </div>
             </div>
-            <button
-              type="button"
-              onClick={onClose}
-              className="inline-flex min-h-[38px] min-w-[38px] items-center justify-center rounded-full bg-[var(--surface-low)] text-[var(--on-surface-variant)] hover:bg-[var(--surface-container)]"
-              aria-label="إغلاق"
-            >
-              <X className="h-4 w-4" />
-            </button>
           </div>
 
           {/* Format selector (PDF / Word / TXT) */}

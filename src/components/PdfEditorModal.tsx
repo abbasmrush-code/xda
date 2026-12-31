@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import type { PDFDocumentProxy } from 'pdfjs-dist';
 import {
   ArrowDown,
+  ArrowRight,
   ArrowUp,
   Download,
   FilePlus2,
@@ -281,10 +282,12 @@ export function PdfEditorModal({ open, onClose, onShare, onNotify }: PdfEditorMo
           <button
             type="button"
             onClick={onClose}
-            className="inline-flex min-h-[40px] min-w-[40px] items-center justify-center rounded-xl bg-[var(--surface-low)] text-[var(--on-surface-variant)] hover:bg-[var(--surface-container)]"
-            aria-label="إغلاق محرر PDF"
+            className="inline-flex min-h-[40px] items-center gap-1 rounded-xl bg-[var(--surface-low)] px-2.5 text-xs font-extrabold text-[var(--on-surface)] transition-colors hover:bg-[var(--surface-container)]"
+            aria-label="رجوع"
+            title="رجوع"
           >
-            <X className="h-5 w-5" />
+            <ArrowRight className="h-4 w-4" />
+            <span>رجوع</span>
           </button>
           <h2 className="text-sm font-extrabold sm:text-base">تحرير PDF</h2>
         </div>

@@ -1035,17 +1035,23 @@ export function DocumentsOrganizer({
           >
             {/* Modal Header */}
             <div className="flex items-center justify-between gap-2 border-b border-[var(--outline-subtle)] px-4 py-3.5">
-              <div className="flex min-w-0 items-center gap-2">
-                {sourceMode && (
-                  <button
-                    type="button"
-                    onClick={() => setSourceMode(null)}
-                    aria-label="رجوع"
-                    className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-[var(--surface-low)] text-[var(--on-surface)] hover:bg-[var(--surface-container)]"
-                  >
-                    <ArrowRight className="h-4 w-4" />
-                  </button>
-                )}
+              <div className="flex min-w-0 items-center gap-2.5">
+                <button
+                  type="button"
+                  onClick={() => {
+                    if (sourceMode) {
+                      setSourceMode(null);
+                    } else {
+                      closePicker();
+                    }
+                  }}
+                  aria-label="رجوع"
+                  title="رجوع"
+                  className="inline-flex min-h-[36px] shrink-0 items-center gap-1 rounded-xl bg-[var(--surface-low)] px-2.5 text-xs font-extrabold text-[var(--on-surface)] transition-colors hover:bg-[var(--surface-container)]"
+                >
+                  <ArrowRight className="h-4 w-4" />
+                  <span>رجوع</span>
+                </button>
                 <div className="min-w-0">
                   <h3 className="truncate text-sm font-extrabold text-[var(--on-surface)]">
                     {!sourceMode
@@ -1061,14 +1067,6 @@ export function DocumentsOrganizer({
                   </p>
                 </div>
               </div>
-              <button
-                type="button"
-                onClick={closePicker}
-                aria-label="إغلاق"
-                className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-[var(--surface-low)] text-[var(--on-surface-variant)] hover:bg-[var(--surface-container)]"
-              >
-                <X className="h-4 w-4" />
-              </button>
             </div>
 
             {/* Modal Body */}

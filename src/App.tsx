@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowDown,
+  ArrowRight,
   ArrowUp,
   ArrowUpDown,
   BookOpen,
@@ -2276,15 +2277,17 @@ export default function App() {
               if (e.target === e.currentTarget && !handoutUploading) setHandoutUploadOpen(false);
             }}
           >
-            <div className="relative flex w-full max-w-xs flex-col items-center justify-center rounded-2xl border border-[var(--outline-variant)] bg-[var(--surface-card)] px-6 py-10 shadow-2xl">
+            <div className="relative flex w-full max-w-xs flex-col items-center justify-center rounded-2xl border border-[var(--outline-variant)] bg-[var(--surface-card)] px-6 pb-8 pt-14 shadow-2xl">
               <button
                 type="button"
                 disabled={handoutUploading}
                 onClick={() => setHandoutUploadOpen(false)}
-                aria-label="إغلاق"
-                className="absolute left-3 top-3 inline-flex h-8 w-8 items-center justify-center rounded-full bg-[var(--surface-low)] text-[var(--on-surface-variant)] hover:bg-[var(--surface-container)]"
+                aria-label="رجوع"
+                title="رجوع"
+                className="absolute right-3 top-3 inline-flex min-h-[34px] items-center gap-1 rounded-xl bg-[var(--surface-low)] px-2.5 text-xs font-extrabold text-[var(--on-surface)] transition-colors hover:bg-[var(--surface-container)] disabled:opacity-50"
               >
-                <X className="h-4 w-4" />
+                <ArrowRight className="h-4 w-4" />
+                <span>رجوع</span>
               </button>
 
               <label
@@ -2338,9 +2341,21 @@ export default function App() {
             aria-labelledby="confirm-action-title"
           >
             <div className="w-full max-w-md space-y-4 rounded-2xl border border-[var(--outline-variant)] bg-[var(--surface-card)] p-5 text-[var(--on-surface)] shadow-2xl">
-              <h3 id="confirm-action-title" className="text-base font-extrabold">
-                {confirmAction.title}
-              </h3>
+              <div className="flex items-center gap-2.5">
+                <button
+                  type="button"
+                  onClick={() => setConfirmAction(null)}
+                  aria-label="رجوع"
+                  title="رجوع"
+                  className="inline-flex min-h-[36px] shrink-0 items-center gap-1 rounded-xl bg-[var(--surface-low)] px-2.5 text-xs font-extrabold text-[var(--on-surface)] transition-colors hover:bg-[var(--surface-container)]"
+                >
+                  <ArrowRight className="h-4 w-4" />
+                  <span>رجوع</span>
+                </button>
+                <h3 id="confirm-action-title" className="text-base font-extrabold">
+                  {confirmAction.title}
+                </h3>
+              </div>
               <p className="text-sm leading-relaxed text-[var(--on-surface-variant)]">
                 {confirmAction.message}
               </p>
