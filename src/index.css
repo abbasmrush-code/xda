@@ -1,0 +1,201 @@
+@import "tailwindcss";
+@custom-variant dark (&:where([data-theme="dark"], [data-theme="dark"] *));
+
+:root {
+  --primary: #9e1b32;
+  --primary-hover: #7d1426;
+  --on-primary: #ffffff;
+  --secondary-container: #f6e8e4;
+  --on-secondary-container: #5d1a26;
+  --tertiary-container: #ecefe4;
+  --on-tertiary-container: #2d3818;
+  --surface: #fbf7f6;
+  --surface-low: #f3ecea;
+  --surface-card: #ffffff;
+  --surface-container: #eae1de;
+  --surface-variant: #f5e2e5;
+  --on-surface: #1f1716;
+  --on-surface-variant: #4c483d;
+  --outline-variant: #4a5328;
+  --outline-subtle: #8b936c;
+  --accent: #b45309;
+  --success: #2f5e2e;
+  --success-container: #e3eed8;
+  --on-success-container: #1b3818;
+  --warning-container: #f9e6d3;
+  --on-warning-container: #5a2b00;
+  --info-container: #ecefe4;
+  --on-info-container: #2d3818;
+  --error-container: #ffd8df;
+  --on-error-container: #7c0d22;
+  --inverse-surface: #2d2525;
+  --inverse-on-surface: #f5eeec;
+  --font-head: 'Tajawal', 'Segoe UI', Tahoma, Arial, sans-serif;
+  --font-body: 'Tajawal', 'Segoe UI', Tahoma, Arial, sans-serif;
+  --font-academic: 'Amiri', 'Times New Roman', Tahoma, serif;
+  --font-mono: 'IBM Plex Mono', ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+}
+
+[data-theme="dark"] {
+  --primary: #f08093;
+  --primary-hover: #f7a0af;
+  --on-primary: #3c0811;
+  --secondary-container: #491d25;
+  --on-secondary-container: #fbd5dc;
+  --tertiary-container: #2b331c;
+  --on-tertiary-container: #dce6bf;
+  --surface: #161212;
+  --surface-low: #1e1818;
+  --surface-card: #231c1c;
+  --surface-container: #2e2525;
+  --surface-variant: #412128;
+  --on-surface: #f0e7e6;
+  --on-surface-variant: #c8c4b4;
+  --outline-variant: #556130;
+  --outline-subtle: #3b4322;
+  --accent: #f0a15a;
+  --success: #8bc27a;
+  --success-container: #1e331b;
+  --on-success-container: #d8edc9;
+  --warning-container: #4e2600;
+  --on-warning-container: #ffe3d1;
+  --info-container: #2b331c;
+  --on-info-container: #dce6bf;
+  --error-container: #6d1022;
+  --on-error-container: #ffd8df;
+  --inverse-surface: #f0e7e6;
+  --inverse-on-surface: #1e1818;
+}
+
+@layer base {
+  * {
+    box-sizing: border-box;
+    -webkit-tap-highlight-color: transparent;
+  }
+
+  html,
+  body {
+    background-color: var(--surface);
+    color: var(--on-surface);
+    font-family: var(--font-body);
+    line-height: 1.55;
+    -webkit-font-smoothing: antialiased;
+  }
+
+  button,
+  input,
+  select,
+  textarea {
+    font-family: inherit;
+    color: inherit;
+  }
+
+  button {
+    cursor: pointer;
+  }
+}
+
+.font-academic {
+  font-family: var(--font-academic);
+}
+
+.font-mono-nums {
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+}
+
+/* Exact A4 Paper Sheet: 210mm x 297mm (794px x 1123px at 96dpi) */
+.a4-sheet {
+  width: 794px;
+  height: 1123px;
+  background: #ffffff;
+  color: #111111;
+  padding: 64px 72px;
+  direction: rtl;
+  font-family: var(--font-academic);
+  position: relative;
+  overflow: hidden;
+  transform-origin: top center;
+  display: flex;
+  flex-direction: column;
+  flex-shrink: 0;
+}
+
+.a4-sheet.a4-sheet-exam {
+  padding: 44px 50px;
+}
+
+.a4-sheet.with-border::before {
+  content: "";
+  position: absolute;
+  inset: 28px;
+  border: 2px solid #3f4a20;
+  outline: 1px solid #3f4a20;
+  outline-offset: 4px;
+  pointer-events: none;
+}
+
+.pb-safe {
+  padding-bottom: max(0.5rem, env(safe-area-inset-bottom));
+}
+
+.scrollbar-none {
+  scrollbar-width: none;
+}
+.scrollbar-none::-webkit-scrollbar {
+  display: none;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+  }
+}
+
+/* Print output: exact A4 sheets only */
+#print-area {
+  display: none;
+}
+
+@media print {
+  @page {
+    size: A4;
+    margin: 0;
+  }
+
+  html,
+  body {
+    background: #ffffff !important;
+    color: #000000 !important;
+    margin: 0 !important;
+    padding: 0 !important;
+  }
+
+  .app-root,
+  .no-print {
+    display: none !important;
+  }
+
+  #print-area {
+    display: block !important;
+  }
+
+  #print-area .a4-sheet {
+    transform: none !important;
+    width: 210mm !important;
+    height: 297mm !important;
+    page-break-after: always;
+    break-after: page;
+    box-shadow: none !important;
+    margin: 0 !important;
+  }
+
+  #print-area .a4-sheet:last-child {
+    page-break-after: auto;
+    break-after: auto;
+  }
+}

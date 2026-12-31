@@ -1,0 +1,300 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Pillar 1 / Safety Net: Default-deny catch-all first
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // --- Global Hardened Primitives ---
+    function isValidId(id) {
+      return id is string
+        && id.size() > 0
+        && id.size() <= 128
+        && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerifiedUser() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isOwner(userId) {
+      return isSignedIn() && request.auth.uid == userId;
+    }
+
+    // --- Validation Blueprints (synchronized verbatim with firebase-blueprint.json) ---
+    function isValidUserProfile(data) {
+      return data.ownerId is string
+        && data.ownerId.size() > 0
+        && data.ownerId.size() <= 128
+        && data.ownerId.matches('^[a-zA-Z0-9_\\-]+$')
+        && data.ownerId == request.auth.uid
+        && data.displayName is string
+        && data.displayName.size() >= 1
+        && data.displayName.size() <= 120
+        && (!('email' in data) || (data.email is string && data.email.size() <= 254))
+        && (!('photoURL' in data) || (data.photoURL is string && data.photoURL.size() <= 1024))
+        && (!('lastSyncedAt' in data) || data.lastSyncedAt is timestamp)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidStudyDocument(data) {
+      return data.ownerId is string
+        && data.ownerId.size() > 0
+        && data.ownerId.size() <= 128
+        && data.ownerId.matches('^[a-zA-Z0-9_\\-]+$')
+        && data.ownerId == request.auth.uid
+        && data.title is string
+        && data.title.size() >= 1
+        && data.title.size() <= 300
+        && data.category in ['أسئلة امتحانات', 'سجلات الطلاب', 'ملازم ومذكرات']
+        && data.typeLabel is string
+        && data.typeLabel.size() >= 1
+        && data.typeLabel.size() <= 40
+        && data.content is string
+        && data.content.size() <= 150000
+        && data.clientUpdatedAt is int
+        && data.clientUpdatedAt >= 0
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidResearchPaper(data) {
+      return data.ownerId is string
+        && data.ownerId.size() > 0
+        && data.ownerId.size() <= 128
+        && data.ownerId.matches('^[a-zA-Z0-9_\\-]+$')
+        && data.ownerId == request.auth.uid
+        && data.university is string
+        && data.university.size() <= 300
+        && data.college is string
+        && data.college.size() <= 300
+        && data.title is string
+        && data.title.size() >= 1
+        && data.title.size() <= 400
+        && data.author is string
+        && data.author.size() <= 200
+        && data.supervisor is string
+        && data.supervisor.size() <= 200
+        && data.year is string
+        && data.year.size() <= 80
+        && data.includeCover is bool
+        && data.includeToc is bool
+        && data.includeBorder is bool
+        && data.sectionCount is int
+        && data.sectionCount >= 0
+        && data.sectionCount <= 200
+        && data.clientUpdatedAt is int
+        && data.clientUpdatedAt >= 0
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidResearchSection(data, researchId) {
+      return data.ownerId is string
+        && data.ownerId.size() > 0
+        && data.ownerId.size() <= 128
+        && data.ownerId.matches('^[a-zA-Z0-9_\\-]+$')
+        && data.ownerId == request.auth.uid
+        && data.researchId is string
+        && data.researchId.size() > 0
+        && data.researchId.size() <= 128
+        && data.researchId.matches('^[a-zA-Z0-9_\\-]+$')
+        && data.researchId == researchId
+        && data.title is string
+        && data.title.size() <= 300
+        && data.content is string
+        && data.content.size() <= 150000
+        && data.order is int
+        && data.order >= 0
+        && data.order <= 199
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    // --- Collection: /users/{userId} (PII Isolated) ---
+    match /users/{userId} {
+      allow get: if isOwner(userId) && isValidId(userId);
+      allow list: if false;
+
+      allow create: if isVerifiedUser()
+        && isOwner(userId)
+        && isValidId(userId)
+        && isValidUserProfile(incoming())
+        && incoming().keys().hasAll(['ownerId', 'displayName', 'createdAt', 'updatedAt'])
+        && incoming().keys().hasOnly(['ownerId', 'displayName', 'email', 'photoURL', 'lastSyncedAt', 'createdAt', 'updatedAt'])
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && (!('lastSyncedAt' in incoming()) || incoming().lastSyncedAt == request.time);
+
+      allow update: if isValidUserProfile(incoming())
+        && isVerifiedUser()
+        && isOwner(userId)
+        && isValidId(userId)
+        && existing().ownerId == request.auth.uid
+        && incoming().ownerId == existing().ownerId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          // Action: Update profile details
+          incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'email', 'photoURL', 'updatedAt']) ||
+          // Action: Record cloud sync completion
+          (incoming().diff(existing()).affectedKeys().hasOnly(['lastSyncedAt', 'updatedAt'])
+            && incoming().lastSyncedAt == request.time) ||
+          // Action: Update profile + sync timestamp together
+          (incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'email', 'photoURL', 'lastSyncedAt', 'updatedAt'])
+            && incoming().lastSyncedAt == request.time)
+        );
+
+      allow delete: if isVerifiedUser()
+        && isOwner(userId)
+        && isValidId(userId)
+        && existing().ownerId == request.auth.uid;
+
+      // --- Subcollection: /users/{userId}/documents/{docId} ---
+      match /documents/{docId} {
+        allow get: if isOwner(userId)
+          && isValidId(userId)
+          && isValidId(docId)
+          && existing().ownerId == request.auth.uid;
+
+        allow list: if isOwner(userId)
+          && existing().ownerId == request.auth.uid;
+
+        allow create: if isVerifiedUser()
+          && isOwner(userId)
+          && isValidId(userId)
+          && isValidId(docId)
+          && isValidStudyDocument(incoming())
+          && incoming().keys().hasAll(['ownerId', 'title', 'category', 'typeLabel', 'content', 'clientUpdatedAt', 'createdAt', 'updatedAt'])
+          && incoming().keys().hasOnly(['ownerId', 'title', 'category', 'typeLabel', 'content', 'clientUpdatedAt', 'createdAt', 'updatedAt'])
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time;
+
+        allow update: if isValidStudyDocument(incoming())
+          && isVerifiedUser()
+          && isOwner(userId)
+          && isValidId(userId)
+          && isValidId(docId)
+          && existing().ownerId == request.auth.uid
+          && incoming().ownerId == existing().ownerId
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && (
+            // Action: Edit full document
+            incoming().diff(existing()).affectedKeys().hasOnly(['title', 'category', 'typeLabel', 'content', 'clientUpdatedAt', 'updatedAt'])
+          );
+
+        allow delete: if isVerifiedUser()
+          && isOwner(userId)
+          && isValidId(userId)
+          && isValidId(docId)
+          && existing().ownerId == request.auth.uid;
+      }
+
+      // --- Subcollection: /users/{userId}/researches/{researchId} ---
+      match /researches/{researchId} {
+        allow get: if isOwner(userId)
+          && isValidId(userId)
+          && isValidId(researchId)
+          && existing().ownerId == request.auth.uid;
+
+        allow list: if isOwner(userId)
+          && existing().ownerId == request.auth.uid;
+
+        allow create: if isVerifiedUser()
+          && isOwner(userId)
+          && isValidId(userId)
+          && isValidId(researchId)
+          && isValidResearchPaper(incoming())
+          && incoming().keys().hasAll(['ownerId', 'university', 'college', 'title', 'author', 'supervisor', 'year', 'includeCover', 'includeToc', 'includeBorder', 'sectionCount', 'clientUpdatedAt', 'createdAt', 'updatedAt'])
+          && incoming().keys().hasOnly(['ownerId', 'university', 'college', 'title', 'author', 'supervisor', 'year', 'includeCover', 'includeToc', 'includeBorder', 'sectionCount', 'clientUpdatedAt', 'createdAt', 'updatedAt'])
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time;
+
+        allow update: if isValidResearchPaper(incoming())
+          && isVerifiedUser()
+          && isOwner(userId)
+          && isValidId(userId)
+          && isValidId(researchId)
+          && existing().ownerId == request.auth.uid
+          && incoming().ownerId == existing().ownerId
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && (
+            // Action: Edit research metadata and print settings
+            incoming().diff(existing()).affectedKeys().hasOnly(['university', 'college', 'title', 'author', 'supervisor', 'year', 'includeCover', 'includeToc', 'includeBorder', 'sectionCount', 'clientUpdatedAt', 'updatedAt'])
+          );
+
+        allow delete: if isVerifiedUser()
+          && isOwner(userId)
+          && isValidId(userId)
+          && isValidId(researchId)
+          && existing().ownerId == request.auth.uid;
+
+        // --- Subcollection: /users/{userId}/researches/{researchId}/sections/{sectionId} ---
+        match /sections/{sectionId} {
+          allow get: if isOwner(userId)
+            && isValidId(userId)
+            && isValidId(researchId)
+            && isValidId(sectionId)
+            && existing().ownerId == request.auth.uid
+            && get(/databases/$(database)/documents/users/$(userId)/researches/$(researchId)).data.ownerId == request.auth.uid;
+
+          allow list: if isOwner(userId)
+            && existing().ownerId == request.auth.uid;
+
+          allow create: if isVerifiedUser()
+            && isOwner(userId)
+            && isValidId(userId)
+            && isValidId(researchId)
+            && isValidId(sectionId)
+            && isValidResearchSection(incoming(), researchId)
+            && incoming().keys().hasAll(['ownerId', 'researchId', 'title', 'content', 'order', 'createdAt', 'updatedAt'])
+            && incoming().keys().hasOnly(['ownerId', 'researchId', 'title', 'content', 'order', 'createdAt', 'updatedAt'])
+            && incoming().createdAt == request.time
+            && incoming().updatedAt == request.time
+            && existsAfter(/databases/$(database)/documents/users/$(userId)/researches/$(researchId))
+            && getAfter(/databases/$(database)/documents/users/$(userId)/researches/$(researchId)).data.ownerId == request.auth.uid;
+
+          allow update: if isValidResearchSection(incoming(), researchId)
+            && isVerifiedUser()
+            && isOwner(userId)
+            && isValidId(userId)
+            && isValidId(researchId)
+            && isValidId(sectionId)
+            && existing().ownerId == request.auth.uid
+            && incoming().ownerId == existing().ownerId
+            && incoming().researchId == existing().researchId
+            && incoming().createdAt == existing().createdAt
+            && incoming().updatedAt == request.time
+            && get(/databases/$(database)/documents/users/$(userId)/researches/$(researchId)).data.ownerId == request.auth.uid
+            && (
+              // Action: Edit section content or ordering
+              incoming().diff(existing()).affectedKeys().hasOnly(['title', 'content', 'order', 'updatedAt'])
+            );
+
+          allow delete: if isVerifiedUser()
+            && isOwner(userId)
+            && isValidId(userId)
+            && isValidId(researchId)
+            && isValidId(sectionId)
+            && existing().ownerId == request.auth.uid;
+        }
+      }
+    }
+  }
+}

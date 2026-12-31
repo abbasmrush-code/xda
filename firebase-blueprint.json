@@ -1,0 +1,275 @@
+{
+  "entities": {
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "الملف الشخصي المعزول للمستخدم المرتبط بحساب Google وتاريخ آخر مزامنة سحابية.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "معرّف المستخدم المالك (request.auth.uid)."
+        },
+        "displayName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120,
+          "description": "الاسم المعروض للمستخدم."
+        },
+        "email": {
+          "type": "string",
+          "format": "email",
+          "maxLength": 254,
+          "description": "البريد الإلكتروني الخاص بالمستخدم (معزول للمالك فقط)."
+        },
+        "photoURL": {
+          "type": "string",
+          "format": "uri",
+          "maxLength": 1024,
+          "description": "رابط صورة الحساب الاختياري."
+        },
+        "lastSyncedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "وقت آخر مزامنة سحابية من الخادم (Timestamp)."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "تاريخ إنشاء السجل من الخادم (Timestamp غير قابل للتغيير)."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "تاريخ آخر تحديث من الخادم (Timestamp)."
+        }
+      },
+      "required": ["ownerId", "displayName", "createdAt", "updatedAt"]
+    },
+    "StudyDocument": {
+      "title": "StudyDocument",
+      "description": "مستند دراسي أو امتحان أو سجل درجات أو ملزمة محفوظة للمستخدم.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "معرّف المستخدم المالك."
+        },
+        "title": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 300,
+          "description": "عنوان المستند."
+        },
+        "category": {
+          "type": "string",
+          "enum": ["أسئلة امتحانات", "سجلات الطلاب", "ملازم ومذكرات"],
+          "description": "تصنيف المستند."
+        },
+        "typeLabel": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 40,
+          "description": "وسم نوع المستند (مثل A4 أو سجل أو ملزمة)."
+        },
+        "content": {
+          "type": "string",
+          "maxLength": 150000,
+          "description": "محتوى المستند النصي."
+        },
+        "clientUpdatedAt": {
+          "type": "integer",
+          "description": "وقت آخر تعديل محلي بالمللي ثانية."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "تاريخ الإنشاء من الخادم (Timestamp غير قابل للتغيير)."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "تاريخ التحديث من الخادم (Timestamp)."
+        }
+      },
+      "required": [
+        "ownerId",
+        "title",
+        "category",
+        "typeLabel",
+        "content",
+        "clientUpdatedAt",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "ResearchPaper": {
+      "title": "ResearchPaper",
+      "description": "البيانات الوصفية للبحث الجامعي؛ تُحفظ فصوله في مجموعة فرعية مستقلة لتفادي حد الحجم 1MB.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "معرّف المستخدم المالك."
+        },
+        "university": {
+          "type": "string",
+          "maxLength": 300,
+          "description": "اسم الجامعة أو الوزارة."
+        },
+        "college": {
+          "type": "string",
+          "maxLength": 300,
+          "description": "اسم الكلية والقسم."
+        },
+        "title": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 400,
+          "description": "عنوان البحث الجامعي."
+        },
+        "author": {
+          "type": "string",
+          "maxLength": 200,
+          "description": "اسم الطالب أو الباحث."
+        },
+        "supervisor": {
+          "type": "string",
+          "maxLength": 200,
+          "description": "اسم المشرف الأكاديمي."
+        },
+        "year": {
+          "type": "string",
+          "maxLength": 80,
+          "description": "العام الجامعي."
+        },
+        "includeCover": {
+          "type": "boolean",
+          "description": "تضمين صفحة الغلاف عند الطباعة."
+        },
+        "includeToc": {
+          "type": "boolean",
+          "description": "تضمين الفهرس التلقائي عند الطباعة."
+        },
+        "includeBorder": {
+          "type": "boolean",
+          "description": "إظهار الإطار الكلاسيكي للصفحات."
+        },
+        "sectionCount": {
+          "type": "integer",
+          "description": "عدد الفصول والأقسام التابعة للبحث."
+        },
+        "clientUpdatedAt": {
+          "type": "integer",
+          "description": "وقت آخر تعديل محلي بالمللي ثانية."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "تاريخ الإنشاء من الخادم (Timestamp غير قابل للتغيير)."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "تاريخ التحديث من الخادم (Timestamp)."
+        }
+      },
+      "required": [
+        "ownerId",
+        "university",
+        "college",
+        "title",
+        "author",
+        "supervisor",
+        "year",
+        "includeCover",
+        "includeToc",
+        "includeBorder",
+        "sectionCount",
+        "clientUpdatedAt",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "ResearchSection": {
+      "title": "ResearchSection",
+      "description": "فصل أو مبحث مستقل تابع لبحث جامعي ضمن مجموعة فرعية.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "معرّف المستخدم المالك."
+        },
+        "researchId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "معرّف البحث الأب."
+        },
+        "title": {
+          "type": "string",
+          "maxLength": 300,
+          "description": "عنوان القسم أو الفصل."
+        },
+        "content": {
+          "type": "string",
+          "maxLength": 150000,
+          "description": "نص القسم أو الفصل."
+        },
+        "order": {
+          "type": "integer",
+          "description": "ترتيب القسم داخل البحث."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "تاريخ الإنشاء من الخادم (Timestamp غير قابل للتغيير)."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "تاريخ التحديث من الخادم (Timestamp)."
+        }
+      },
+      "required": [
+        "ownerId",
+        "researchId",
+        "title",
+        "content",
+        "order",
+        "createdAt",
+        "updatedAt"
+      ]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserProfile" },
+      "description": "الملف الشخصي الخاص بالمستخدم المعزول عن بقية المستخدمين."
+    },
+    "/users/{userId}/documents/{docId}": {
+      "schema": { "$ref": "#/entities/StudyDocument" },
+      "description": "المستندات الدراسية وأسئلة الامتحانات والسجلات والملازم الخاصة بالمستخدم."
+    },
+    "/users/{userId}/researches/{researchId}": {
+      "schema": { "$ref": "#/entities/ResearchPaper" },
+      "description": "البحوث الجامعية الخاصة بالمستخدم."
+    },
+    "/users/{userId}/researches/{researchId}/sections/{sectionId}": {
+      "schema": { "$ref": "#/entities/ResearchSection" },
+      "description": "فصول وأقسام كل بحث جامعي كمجموعة فرعية قابلة للتوسع."
+    }
+  }
+}
