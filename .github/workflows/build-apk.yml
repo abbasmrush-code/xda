@@ -4,3 +4,73 @@ on:
   workflow_dispatch:
   push:
     branches: ["main"]
+
+jobs:
+  build-apk:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: 'temurin'
+          java-version: '21'
+
+      - name: Install dependencies and build web
+        run: |
+          npm install --legacy-peer-deps
+          npm run build
+
+      - name: Install Capacitor and add Android
+        run: |
+          if [ -d "android" ] && [ ! -f "android/gradlew" ]; then
+            rm -rf /tmp/android_backup
+            mkdir -p /tmp/android_backup
+            cp -r android/* /tmp/android_backup/ 2>/dev/null || true
+            rm -rf android
+          fi
+          npm install @capacitor/core @capacitor/cli @capacitor/android --legacy-peer-deps
+          rm -f capacitor.config.ts
+          printf '{\n  "appId": "com.abbas.kalimat",\n  "appName": "كلمات",\n  "webDir": "dist"\n}\n' > capacitor.config.json
+          npx cap add android
+          if [ -d "/tmp/android_backup" ]; then
+            cp -r /tmp/android_backup/* android/ 2>/dev/null || true
+          fi
+          python3 - <<'PY'
+          import pathlib
+          manifest = pathlib.Path("android/app/src/main/AndroidManifest.xml")
+          if manifest.exists():
+              text = manifest.read_text(encoding="utf-8")
+              perms = [
+                  "android.permission.CAMERA",
+                  "android.permission.READ_CONTACTS",
+                  "android.permission.GET_ACCOUNTS",
+                  "android.permission.ACCESS_FINE_LOCATION",
+                  "android.permission.ACCESS_COARSE_LOCATION",
+                  "android.permission.NFC",
+              ]
+              lines = []
+              for p in perms:
+                  if p not in text:
+                      lines.append(f'    <uses-permission android:name="{p}" />')
+              if lines:
+                  text = text.replace("</manifest>", "\n".join(lines) + "\n</manifest>")
+                  manifest.write_text(text, encoding="utf-8")
+          PY
+          npx cap sync android
+
+      - name: Build Debug APK
+        run: |
+          cd android
+          chmod +x gradlew
+          ./gradlew assembleDebug
+
+      - name: Upload APK Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: kalimat-apk
+          path: android/app/build/outputs/apk/debug/app-debug.apk
