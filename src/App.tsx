@@ -70,6 +70,7 @@ import {
   fetchCloudSnapshot,
   formatFirebaseErrorAr,
   getCloudSummary,
+  resolveFirebaseRedirectResult,
   signInWithFirebaseGoogle,
   signOutFirebase,
   subscribeToFirebaseAuth,
@@ -149,6 +150,7 @@ export default function App() {
   const [isSigningIn, setIsSigningIn] = useState(false);
   const [authReady, setAuthReady] = useState(false);
   const [googleUser, setGoogleUser] = useState<GoogleAccountProfile | null>(null);
+  const [authError, setAuthError] = useState<string | null>(null);
   const [confirmAction, setConfirmAction] = useState<{
     title: string;
     message: string;
@@ -391,14 +393,28 @@ export default function App() {
     };
   }, []);
 
-  // Subscribe to Firebase Auth state (Auth Readiness Gate)
+  // Subscribe to Firebase Auth state (Auth Readiness Gate) & finish any Capacitor/Web redirect sign-in
   useEffect(() => {
     const unsubscribe = subscribeToFirebaseAuth((_user, profile) => {
       setGoogleUser(profile);
       setAuthReady(true);
+      if (profile) setAuthError(null);
     });
+    void resolveFirebaseRedirectResult()
+      .then((profile) => {
+        if (profile) {
+          setGoogleUser(profile);
+          setAuthError(null);
+          showToast(`مرحباً ${profile.name} — تم ربط حساب Google بـ Firebase.`);
+        }
+      })
+      .catch((err) => {
+        const msg = formatFirebaseErrorAr(err);
+        setAuthError(msg);
+        showToast(msg);
+      });
     return unsubscribe;
-  }, []);
+  }, [showToast]);
 
   // Listen for OS-level file "Open with كلمات" via PWA Launch Queue API
   useEffect(() => {
@@ -542,23 +558,36 @@ export default function App() {
   };
 
   const handleGoogleSignIn = async (): Promise<GoogleAccountProfile | null> => {
+    setAuthError(null);
     if (!isPermissionGranted(permissionsState, 'accounts')) {
-      showToast('تم رفض إذن الوصول إلى الحسابات — فعّله من الأذونات لاستخدام تسجيل الدخول.');
+      const msg = 'تم رفض إذن الوصول إلى الحسابات — فعّله من الأذونات لاستخدام تسجيل الدخول بحساب Google.';
+      setAuthError(msg);
+      showToast(msg);
       setPermissionsModalOpen(true);
       return null;
     }
     if (!isOnline) {
-      showToast('أنت غير متصل بالإنترنت — لا يمكن تسجيل الدخول حالياً.');
+      const msg = 'أنت غير متصل بالإنترنت — لا يمكن تسجيل الدخول حالياً.';
+      setAuthError(msg);
+      showToast(msg);
       return null;
     }
     setIsSigningIn(true);
     try {
       const profile = await signInWithFirebaseGoogle();
+      if (!profile) {
+        // Redirect flow initiated (e.g. Android/Capacitor WebView)
+        showToast('جاري تحويلك لإتمام تسجيل الدخول بحساب Google...');
+        return null;
+      }
       setGoogleUser(profile);
+      setAuthError(null);
       showToast(`مرحباً ${profile.name} — تم ربط حساب Google بـ Firebase.`);
       return profile;
     } catch (err) {
-      showToast(formatFirebaseErrorAr(err));
+      const msg = formatFirebaseErrorAr(err);
+      setAuthError(msg);
+      showToast(msg);
       return null;
     } finally {
       setIsSigningIn(false);
@@ -566,12 +595,15 @@ export default function App() {
   };
 
   const handleGoogleSignOut = async () => {
+    setAuthError(null);
     try {
       await signOutFirebase();
       setGoogleUser(null);
       showToast('تم تسجيل الخروج من حساب Google.');
     } catch (err) {
-      showToast(formatFirebaseErrorAr(err));
+      const msg = formatFirebaseErrorAr(err);
+      setAuthError(msg);
+      showToast(msg);
     }
   };
 
@@ -897,11 +929,11 @@ export default function App() {
             >
               <span className="flex h-9 w-9 shrink-0 items-center justify-center lg:h-10 lg:w-10">
                 <img
-                  src="/icons/app-icon.png"
-                  alt="أيقونة تطبيق كلمات"
+                  src="/icon.png"
+                  alt="شعار تطبيق كلمات"
                   width={40}
                   height={40}
-                  className="h-full w-full object-contain drop-shadow-sm"
+                  className="h-full w-full rounded-xl object-contain drop-shadow-sm"
                 />
               </span>
               <span className="text-xl font-extrabold tracking-tight">كلمات</span>
@@ -995,16 +1027,16 @@ export default function App() {
                   <span className="hidden max-w-[96px] truncate sm:inline">{googleUser.name}</span>
                 </button>
               ) : (
-                <div className={`hidden sm:block ${!accountsGranted && permissionsState.hasPrompted ? 'opacity-55' : ''}`}>
+                <div className={!accountsGranted && permissionsState.hasPrompted ? 'opacity-55' : ''}>
                   <GoogleSignInButton
                     compact
                     disabled={isSigningIn}
                     label={
                       !accountsGranted && permissionsState.hasPrompted
-                        ? 'الحسابات مقفلة'
+                        ? 'مقفل'
                         : isSigningIn
-                          ? 'جاري الدخول...'
-                          : 'دخول Google'
+                          ? 'جاري...'
+                          : 'دخول'
                     }
                     onClick={() => handleGoogleSignIn()}
                   />
@@ -2148,6 +2180,8 @@ export default function App() {
               pendingCount={pendingCount}
               isSigningIn={isSigningIn}
               isSyncing={isSyncing}
+              authError={authError}
+              onClearAuthError={() => setAuthError(null)}
               onGoogleSignIn={handleGoogleSignIn}
               onGoogleSignOut={handleGoogleSignOut}
               onSyncNow={handleSyncCloud}

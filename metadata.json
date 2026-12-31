@@ -1,6 +1,6 @@
 {
   "name": "كلمات",
   "description": "تطبيق عربي متكامل دون إنترنت لتنظيم الملفات الدراسية والامتحانات وتنسيق البحوث الجامعية على ورق A4 مع استيراد ملفات Word والطباعة والمزامنة السحابية.",
-  "requestFramePermissions": ["camera"],
+  "requestFramePermissions": ["camera", "geolocation"],
   "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
 }

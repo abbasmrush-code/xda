@@ -1,9 +1,13 @@
 import { initializeApp } from 'firebase/app';
 import {
+  browserLocalPersistence,
   getAuth,
+  getRedirectResult,
   GoogleAuthProvider,
   onAuthStateChanged,
+  setPersistence,
   signInWithPopup,
+  signInWithRedirect,
   signOut,
   type User,
 } from 'firebase/auth';
@@ -39,6 +43,25 @@ export const auth = getAuth(app);
 
 const googleProvider = new GoogleAuthProvider();
 googleProvider.setCustomParameters({ prompt: 'select_account' });
+
+// Explicitly persist Google auth session locally across Web reloads and Android/Capacitor WebView restarts
+const persistenceReady: Promise<void> = setPersistence(auth, browserLocalPersistence).catch(
+  () => {
+    // Fallback gracefully if storage persistence is restricted in the current browser context
+  }
+);
+
+export function isCapacitorNative(): boolean {
+  if (typeof window === 'undefined') return false;
+  const win = window as Window & {
+    Capacitor?: { isNativePlatform?: () => boolean };
+  };
+  try {
+    return Boolean(win.Capacitor?.isNativePlatform?.());
+  } catch {
+    return false;
+  }
+}
 
 export enum OperationType {
   CREATE = 'create',
@@ -163,13 +186,49 @@ export function subscribeToFirebaseAuth(
   });
 }
 
-export async function signInWithFirebaseGoogle(): Promise<GoogleAccountProfile> {
-  const result = await signInWithPopup(auth, googleProvider);
-  const user = result.user;
-  if (!user.emailVerified) {
+export async function resolveFirebaseRedirectResult(): Promise<GoogleAccountProfile | null> {
+  await persistenceReady;
+  const result = await getRedirectResult(auth);
+  if (!result?.user) return null;
+  if (!result.user.emailVerified) {
     throw new Error('يرجى التحقق من البريد الإلكتروني لحساب Google قبل المزامنة.');
   }
-  return toAccountProfile(user);
+  return toAccountProfile(result.user);
+}
+
+/**
+ * Signs in with Google via Firebase Authentication.
+ * - Uses signInWithPopup on Web (including preview iframes).
+ * - Persists session locally via browserLocalPersistence.
+ * - Falls back to signInWithRedirect on Android/Capacitor WebView or when popups are blocked/unsupported.
+ * Returns null if a redirect flow was initiated and will complete after returning to the app.
+ */
+export async function signInWithFirebaseGoogle(): Promise<GoogleAccountProfile | null> {
+  await persistenceReady;
+
+  if (isCapacitorNative()) {
+    await signInWithRedirect(auth, googleProvider);
+    return null;
+  }
+
+  try {
+    const result = await signInWithPopup(auth, googleProvider);
+    const user = result.user;
+    if (!user.emailVerified) {
+      throw new Error('يرجى التحقق من البريد الإلكتروني لحساب Google قبل المزامنة.');
+    }
+    return toAccountProfile(user);
+  } catch (err) {
+    const code =
+      typeof err === 'object' && err !== null && 'code' in err
+        ? String((err as { code?: unknown }).code ?? '')
+        : '';
+    if (code === 'auth/operation-not-supported-in-this-environment') {
+      await signInWithRedirect(auth, googleProvider);
+      return null;
+    }
+    throw err;
+  }
 }
 
 export async function signOutFirebase(): Promise<void> {
@@ -178,26 +237,53 @@ export async function signOutFirebase(): Promise<void> {
 
 export function formatFirebaseErrorAr(err: unknown): string {
   const raw = err instanceof Error ? err.message : String(err);
-  if (raw.includes('Quota exceeded')) {
-    if (raw.includes('Free daily')) {
+  const code =
+    typeof err === 'object' && err !== null && 'code' in err
+      ? String((err as { code?: unknown }).code ?? '')
+      : '';
+  const combined = `${code} ${raw}`;
+
+  if (combined.includes('Quota exceeded')) {
+    if (combined.includes('Free daily')) {
       const upgradeUrl = `https://console.firebase.google.com/project/${firebaseConfig.projectId}/firestore/databases/${firebaseConfig.firestoreDatabaseId}/data?openUpgradeDialog=true`;
       return `تم تجاوز الحصة اليومية المجانية لقاعدة بيانات Firebase. تتجدد الحصة غداً (منتصف الليل بتوقيت المحيط الهادئ). يمكنك مراجعة خطتك عبر: ${upgradeUrl}`;
     }
     return 'تم تجاوز حصة Firebase اليومية. تتجدد الحصة غداً عند منتصف الليل بتوقيت المحيط الهادئ.';
   }
-  if (raw.includes('auth/popup-closed-by-user')) {
+  if (combined.includes('auth/popup-closed-by-user') || combined.includes('auth/cancelled-popup-request')) {
     return 'تم إغلاق نافذة تسجيل الدخول قبل إتمام العملية.';
   }
-  if (raw.includes('auth/popup-blocked')) {
+  if (combined.includes('auth/popup-blocked')) {
     return 'حظر المتصفح نافذة تسجيل الدخول المنبثقة. اسمح بالنوافذ المنبثقة وحاول مجدداً.';
   }
-  if (raw.includes('auth/network-request-failed')) {
+  if (combined.includes('auth/network-request-failed')) {
     return 'تعذّر الاتصال بخدمات Google/Firebase. تحقّق من اتصالك بالإنترنت.';
   }
-  if (raw.includes('auth/unauthorized-domain')) {
-    return 'هذا النطاق غير مصرّح له في إعدادات Firebase Authentication.';
+  if (combined.includes('auth/unauthorized-domain')) {
+    return 'هذا النطاق غير مصرّح له في إعدادات Firebase Authentication — أضفه في لوحة Firebase.';
   }
-  if (raw.includes('Missing or insufficient permissions') || raw.includes('permission-denied')) {
+  if (combined.includes('auth/operation-not-allowed')) {
+    return 'تسجيل الدخول بحساب Google غير مفعّل في مشروع Firebase.';
+  }
+  if (combined.includes('auth/operation-not-supported-in-this-environment') || combined.includes('auth/web-storage-unsupported')) {
+    return 'هذه البيئة لا تدعم نافذة تسجيل الدخول المنبثقة — تأكد من تفعيل التخزين المحلي أو افتح التطبيق في متصفح حديث.';
+  }
+  if (combined.includes('auth/account-exists-with-different-credential')) {
+    return 'هذا البريد الإلكتروني مرتبط بطريقة تسجيل دخول أخرى.';
+  }
+  if (combined.includes('auth/user-disabled')) {
+    return 'تم تعطيل هذا الحساب من قِبَل إدارة Google/Firebase.';
+  }
+  if (combined.includes('auth/too-many-requests')) {
+    return 'محاولات متكررة جداً — انتظر قليلاً ثم أعد المحاولة.';
+  }
+  if (combined.includes('auth/invalid-api-key') || combined.includes('auth/internal-error')) {
+    return 'تعذّر التحقق من إعدادات Firebase — تأكد من الاتصال وحاول مجدداً.';
+  }
+  if (combined.includes('access-denied') || combined.includes('access_denied')) {
+    return 'تم رفض منح الصلاحية لحساب Google.';
+  }
+  if (combined.includes('Missing or insufficient permissions') || combined.includes('permission-denied')) {
     return 'تم رفض العملية لعدم كفاية الصلاحيات أو عدم التحقق من الحساب.';
   }
   return raw || 'حدث خطأ أثناء الاتصال بخدمة Firebase.';

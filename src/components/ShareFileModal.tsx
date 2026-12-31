@@ -22,6 +22,7 @@ import {
 import type { A4Page, ShareTarget } from '../types';
 import {
   isContactPickerSupported,
+  isPermissionDeniedError,
   isWebNfcSupported,
   pickSingleContact,
   writeNfcShareTag,
@@ -314,8 +315,14 @@ export function ShareFileModal({
       if (!contact) return;
       setPickedContact(contact);
       onNotify(`تم اختيار جهة الاتصال: ${contact.name || contact.tel || contact.email}`);
-    } catch {
-      onNotify('أُلغي اختيار جهة الاتصال.');
+    } catch (err) {
+      if (isPermissionDeniedError(err)) {
+        const msg = 'تم رفض إذن الوصول إلى جهات الاتصال — اسمح بالوصول من إعدادات الجهاز أو المتصفح لاختيار مستلم.';
+        setPermissionBlockedMsg(msg);
+        onNotify(msg);
+      } else {
+        onNotify('أُلغي اختيار جهة الاتصال.');
+      }
     }
   };
 

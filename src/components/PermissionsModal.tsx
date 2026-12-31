@@ -3,6 +3,7 @@ import {
   ArrowRight,
   Camera,
   Check,
+  MapPin,
   Nfc,
   ShieldCheck,
   UserCircle2,
@@ -29,6 +30,7 @@ const PERMISSION_ICONS: Record<AppPermissionKey, typeof Camera> = {
   accounts: UserCircle2,
   camera: Camera,
   contacts: Users,
+  location: MapPin,
   nfc: Nfc,
 };
 
@@ -58,6 +60,7 @@ export function PermissionsModal({
       accounts: value,
       camera: value,
       contacts: value,
+      location: value,
       nfc: value,
     });
   };

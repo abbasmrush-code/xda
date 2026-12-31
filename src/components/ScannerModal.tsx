@@ -27,7 +27,11 @@ import {
 import type { ShareTarget } from '../types';
 import { toArabicDigits } from '../lib/researchStructure';
 import { printPdfBytes, triggerDownload } from '../lib/shareFile';
-import { openRearCameraStream } from '../lib/permissions';
+import {
+  isPermissionDeniedError,
+  openRearCameraStream,
+  queryCameraPermissionState,
+} from '../lib/permissions';
 import {
   applyScanFilterToCanvas,
   DEFAULT_MANUAL_QUAD,
@@ -233,6 +237,12 @@ export function ScannerModal({
       setCameraError('الكاميرا المباشرة غير متاحة في هذا المتصفح.');
       return;
     }
+    const permState = await queryCameraPermissionState();
+    if (permState === 'denied') {
+      setCameraError('تم رفض إذن الكاميرا من إعدادات الجهاز أو المتصفح. اسمح بالوصول إلى الكاميرا ثم أعد المحاولة.');
+      setCameraActive(false);
+      return;
+    }
     try {
       const stream = await openRearCameraStream();
       streamRef.current = stream;
@@ -241,8 +251,12 @@ export function ScannerModal({
         await videoRef.current.play().catch(() => {});
       }
       setCameraActive(true);
-    } catch {
-      setCameraError('تعذّر تشغيل الكاميرا الخلفية — تأكد من منح إذن الكاميرا في المتصفح.');
+    } catch (err) {
+      if (isPermissionDeniedError(err)) {
+        setCameraError('تم رفض إذن الكاميرا وقت التشغيل — لن تتمكن من التصوير حتى تسمح بالوصول إلى الكاميرا من إعدادات الجهاز أو المتصفح.');
+      } else {
+        setCameraError('تعذّر تشغيل الكاميرا الخلفية — تأكد من منح إذن الكاميرا وعدم استخدامها بتطبيق آخر.');
+      }
       setCameraActive(false);
     }
   }, [stopCamera, cameraGranted]);
@@ -1042,7 +1056,7 @@ export function ScannerModal({
                 <p className="max-w-xs text-xs font-bold leading-relaxed text-white/85">
                   {cameraError || 'جاري تشغيل الكاميرا...'}
                 </p>
-                {!cameraGranted && (
+                {!cameraGranted ? (
                   <button
                     type="button"
                     onClick={onOpenPermissions}
@@ -1051,7 +1065,16 @@ export function ScannerModal({
                     <ShieldCheck className="h-4 w-4" />
                     <span>إدارة وتفعيل إذن الكاميرا</span>
                   </button>
-                )}
+                ) : cameraError ? (
+                  <button
+                    type="button"
+                    onClick={() => void startCamera()}
+                    className="inline-flex min-h-[42px] items-center gap-1.5 rounded-xl bg-[#9e1b32] px-4 text-xs font-bold text-white hover:bg-[#7d1426]"
+                  >
+                    <RefreshCw className="h-4 w-4" />
+                    <span>إعادة طلب إذن الكاميرا</span>
+                  </button>
+                ) : null}
               </div>
             )}
           </div>

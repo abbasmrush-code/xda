@@ -27,6 +27,8 @@ interface SettingsViewProps {
   pendingCount: number;
   isSigningIn: boolean;
   isSyncing: boolean;
+  authError?: string | null;
+  onClearAuthError?: () => void;
   onGoogleSignIn: () => void;
   onGoogleSignOut: () => void;
   onSyncNow: () => void;
@@ -48,6 +50,8 @@ export function SettingsView({
   pendingCount,
   isSigningIn,
   isSyncing,
+  authError,
+  onClearAuthError,
   onGoogleSignIn,
   onGoogleSignOut,
   onSyncNow,
@@ -165,12 +169,31 @@ export function SettingsView({
               label={isSigningIn ? 'جاري تسجيل الدخول...' : 'تسجيل الدخول بحساب Google'}
             />
             <p className="text-xs leading-relaxed text-[var(--on-surface-variant)]">
-              يعمل التطبيق بالكامل دون إنترنت مع حفظ تلقائي محلي. سجّل الدخول متى أردت رفع نسخك إلى Firebase أو استعادتها على أي جهاز آخر.
+              يعمل التطبيق بالكامل دون إنترنت مع حفظ تلقائي محلي. سجّل الدخول بحساب Google لحفظ ومزامنة ملفاتك واستعادتها على أي جهاز آخر، وتُحفظ جلسة الدخول تلقائياً.
             </p>
           </div>
         )}
 
+        {authError && (
+          <div
+            role="alert"
+            className="flex items-start justify-between gap-2 rounded-xl border border-[#9e1b32]/30 bg-[var(--error-container)]/75 p-3 text-xs font-bold leading-relaxed text-[var(--on-error-container)]"
+          >
+            <span>{authError}</span>
+            {onClearAuthError && (
+              <button
+                type="button"
+                onClick={onClearAuthError}
+                className="shrink-0 rounded-lg px-2 py-0.5 text-[11px] underline hover:opacity-80"
+              >
+                إخفاء
+              </button>
+            )}
+          </div>
+        )}
+
         <p className="text-xs text-[var(--on-surface-variant)]">
+          {googleUser ? 'حالة الجلسة: محفوظة ونشطة · ' : ''}
           آخر مزامنة: {lastSyncLabel} · تغييرات محلية معلقة:{' '}
           <span className="font-mono-nums font-bold">{pendingCount}</span>
         </p>

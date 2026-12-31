@@ -3,7 +3,7 @@
  * Controls access to: Accounts (Firebase/Google), Camera (Scanner), Contacts (Share picker), NFC (Quick share).
  */
 
-export type AppPermissionKey = 'accounts' | 'camera' | 'contacts' | 'nfc';
+export type AppPermissionKey = 'accounts' | 'camera' | 'contacts' | 'location' | 'nfc';
 export type PermissionDecision = 'granted' | 'denied';
 
 export interface AppPermissionsState {
@@ -39,6 +39,12 @@ export const PERMISSION_LIST: PermissionMeta[] = [
     deniedHint: 'تم رفض إذن جهات الاتصال — لا يمكن اختيار المستلم من جهات الاتصال.',
   },
   {
+    key: 'location',
+    title: 'الموقع الجغرافي',
+    description: 'للوصول إلى الموقع الجغرافي للجهاز عند الحاجة وإرفاقه مع المستندات أو المشاركة.',
+    deniedHint: 'تم رفض إذن الموقع الجغرافي — لا يمكن الوصول إلى موقعك داخل التطبيق.',
+  },
+  {
     key: 'nfc',
     title: 'تقنية NFC',
     description: 'لمشاركة روابط أو ملخصات المستندات بسرعة عبر اللمس (NFC).',
@@ -54,6 +60,7 @@ export const DEFAULT_PERMISSIONS_STATE: AppPermissionsState = {
     accounts: 'granted',
     camera: 'granted',
     contacts: 'granted',
+    location: 'granted',
     nfc: 'granted',
   },
   updatedAt: 0,
@@ -71,6 +78,7 @@ export function loadPermissionsState(): AppPermissionsState {
         accounts: decisions?.accounts === 'denied' ? 'denied' : 'granted',
         camera: decisions?.camera === 'denied' ? 'denied' : 'granted',
         contacts: decisions?.contacts === 'denied' ? 'denied' : 'granted',
+        location: decisions?.location === 'denied' ? 'denied' : 'granted',
         nfc: decisions?.nfc === 'denied' ? 'denied' : 'granted',
       },
       updatedAt: typeof parsed.updatedAt === 'number' ? parsed.updatedAt : Date.now(),
@@ -218,4 +226,64 @@ export async function openRearCameraStream(): Promise<MediaStream> {
     audio: false,
   });
 }
+
+export interface DeviceLocation {
+  latitude: number;
+  longitude: number;
+  accuracy: number;
+}
+
+export function isGeolocationSupported(): boolean {
+  return typeof navigator !== 'undefined' && 'geolocation' in navigator;
+}
+
+export function requestCurrentLocation(timeoutMs = 12000): Promise<DeviceLocation> {
+  return new Promise((resolve, reject) => {
+    if (!isGeolocationSupported()) {
+      reject(new Error('UNSUPPORTED'));
+      return;
+    }
+    navigator.geolocation.getCurrentPosition(
+      (pos) => {
+        resolve({
+          latitude: pos.coords.latitude,
+          longitude: pos.coords.longitude,
+          accuracy: pos.coords.accuracy,
+        });
+      },
+      (err) => reject(err),
+      { enableHighAccuracy: true, timeout: timeoutMs, maximumAge: 60000 }
+    );
+  });
+}
+
+export function isPermissionDeniedError(err: unknown): boolean {
+  if (!err) return false;
+  const name =
+    typeof err === 'object' && 'name' in err ? String((err as { name?: unknown }).name ?? '') : '';
+  const message =
+    err instanceof Error ? err.message : typeof err === 'string' ? err : '';
+  return (
+    name === 'NotAllowedError' ||
+    name === 'PermissionDeniedError' ||
+    name === 'SecurityError' ||
+    /permission.?denied|not.?allowed|denied by user/i.test(message)
+  );
+}
+
+export async function queryCameraPermissionState(): Promise<'granted' | 'denied' | 'prompt' | 'unknown'> {
+  if (typeof navigator === 'undefined' || !navigator.permissions?.query) {
+    return 'unknown';
+  }
+  try {
+    const status = await navigator.permissions.query({ name: 'camera' as PermissionName });
+    if (status.state === 'granted' || status.state === 'denied' || status.state === 'prompt') {
+      return status.state;
+    }
+    return 'unknown';
+  } catch {
+    return 'unknown';
+  }
+}
+
 
