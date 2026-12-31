@@ -1,3 +1,4 @@
+
 name: Build Android APK
 on:
   workflow_dispatch:
@@ -27,7 +28,8 @@ jobs:
       - name: Install Capacitor and add Android
         run: |
           npm install @capacitor/core @capacitor/cli @capacitor/android --legacy-peer-deps
-          npx cap init "كلمات" "com.abbas.kalimat" --web-dir=dist || true
+          rm -f capacitor.config.ts
+          printf '{\n  "appId": "com.abbas.kalimat",\n  "appName": "كلمات",\n  "webDir": "dist"\n}\n' > capacitor.config.json
           npx cap add android || true
           npx cap sync android
 
