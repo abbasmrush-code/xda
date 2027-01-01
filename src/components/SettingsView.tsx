@@ -177,7 +177,7 @@ export function SettingsView({
         {authError && (
           <div
             role="alert"
-            className="flex items-start justify-between gap-2 rounded-xl border border-[#9e1b32]/30 bg-[var(--error-container)]/75 p-3 text-xs font-bold leading-relaxed text-[var(--on-error-container)]"
+            className="flex items-start justify-between gap-2 rounded-xl border border-[var(--on-error-container)]/30 bg-[var(--error-container)]/75 p-3 text-xs font-bold leading-relaxed text-[var(--on-error-container)]"
           >
             <span>{authError}</span>
             {onClearAuthError && (
@@ -303,7 +303,7 @@ export function SettingsView({
                       onClick={() => onUpdatePermission(item.key, 'granted')}
                       className={`rounded-md px-2.5 py-1 text-[11px] font-bold transition-colors ${
                         granted
-                          ? 'bg-[#3f4a20] text-white'
+                          ? 'bg-[var(--primary)] text-[var(--on-primary)]'
                           : 'text-[var(--on-surface-variant)] hover:text-[var(--on-surface)]'
                       }`}
                     >
@@ -314,7 +314,7 @@ export function SettingsView({
                       onClick={() => onUpdatePermission(item.key, 'denied')}
                       className={`rounded-md px-2.5 py-1 text-[11px] font-bold transition-colors ${
                         !granted
-                          ? 'bg-[#9e1b32] text-white'
+                          ? 'bg-[#b3261e] text-white'
                           : 'text-[var(--on-surface-variant)] hover:text-[var(--on-surface)]'
                       }`}
                     >

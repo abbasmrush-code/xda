@@ -5,6 +5,7 @@ import {
   ArrowUp,
   Eye,
   FileDown,
+  FileText,
   Pencil,
   Plus,
   Save,
@@ -27,7 +28,9 @@ import {
   paginateExamPaper,
 } from '../lib/examTemplate';
 import { toArabicDigits } from '../lib/researchStructure';
-import { schedulePrintAfterPaint } from '../lib/shareFile';
+import { buildExamWordDocBlob } from '../lib/pdfExport';
+import { sanitizeFileName, schedulePrintAfterPaint, triggerDownload } from '../lib/shareFile';
+import { ScienceTableExamEditor } from './ScienceTableExamEditor';
 
 const QUESTION_TYPES: ExamQuestionType[] = [
   'fill_blank',
@@ -53,7 +56,14 @@ interface ExamTemplateEditorProps {
 const INLINE_INPUT_CLASS =
   'w-full rounded bg-transparent border border-dashed border-[#4a5328]/45 px-1.5 py-0.5 outline-none transition-colors focus:border-[#9e1b32] focus:border-solid focus:bg-[#fbf7f6]';
 
-export function ExamTemplateEditor({
+export function ExamTemplateEditor(props: ExamTemplateEditorProps) {
+  if (props.doc.examTemplate?.layout === 'science_table') {
+    return <ScienceTableExamEditor {...props} />;
+  }
+  return <StandardExamTemplateEditor {...props} />;
+}
+
+function StandardExamTemplateEditor({
   doc,
   defaultEditing = false,
   onChange,
@@ -200,6 +210,17 @@ export function ExamTemplateEditor({
           >
             <Eye className="h-4 w-4" />
             <span className="hidden sm:inline">عرض PDF</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              const blob = buildExamWordDocBlob(doc);
+              triggerDownload(blob, sanitizeFileName(doc.title || 'أسئلة امتحان', 'doc'));
+            }}
+            className="inline-flex min-h-[38px] items-center gap-1.5 rounded-xl border border-[var(--outline-variant)] bg-[var(--surface-card)] px-3 text-xs font-bold whitespace-nowrap hover:bg-[var(--surface-low)]"
+          >
+            <FileText className="h-4 w-4 text-[#1d5fa7]" />
+            <span>Word</span>
           </button>
           <button
             type="button"
@@ -637,16 +658,7 @@ export function ExamTemplateEditor({
                           {isEditing && (
                             <button
                               type="button"
-                              onClick={() =>
-                                addItem(
-                                  q,
-                                  q.type === 'fill_blank'
-                                    ? '...............'
-                                    : q.type === 'mcq'
-                                      ? 'السؤال (خيار ١ / خيار ٢).'
-                                      : ''
-                                )
-                              }
+                              onClick={() => addItem(q, '')}
                               className="inline-flex items-center gap-1 pt-0.5 text-[11px] font-bold text-[#9e1b32] hover:underline"
                             >
                               <Plus className="h-3 w-3" />
@@ -660,31 +672,48 @@ export function ExamTemplateEditor({
                 })
               )}
 
-              {/* Subtle Inline Add Question Row (only in Edit Mode) */}
-              {isEditing && (
-                <div className="mt-3 flex flex-wrap items-center justify-center gap-2 border-t border-dashed border-[#4a5328]/50 pt-3">
-                  <select
-                    value={newQuestionType}
-                    onChange={(e) => setNewQuestionType(e.target.value as ExamQuestionType)}
-                    aria-label="نوع السؤال الجديد"
-                    className="rounded-lg border border-[#4a5328]/50 bg-[#fbf7f6] px-2.5 py-1.5 text-xs font-bold text-[#111111] outline-none focus:border-[#9e1b32]"
-                  >
-                    {QUESTION_TYPES.map((t) => (
-                      <option key={t} value={t}>
-                        {EXAM_QUESTION_TYPE_LABELS[t]}
-                      </option>
-                    ))}
-                  </select>
-                  <button
-                    type="button"
-                    onClick={() => addQuestion(newQuestionType)}
-                    className="inline-flex min-h-[34px] items-center gap-1 rounded-lg bg-[#9e1b32] px-3.5 text-xs font-bold text-white hover:bg-[#7d1426]"
-                  >
-                    <Plus className="h-3.5 w-3.5" />
-                    <span>إضافة سؤال جديد</span>
-                  </button>
-                </div>
-              )}
+              {/* Always-visible '+' Add Question / Field Row (hidden in print) */}
+              <div className="no-print mt-3 flex flex-wrap items-center justify-center gap-2 border-t border-dashed border-[#4a5328]/50 pt-3">
+                <select
+                  value={newQuestionType}
+                  onChange={(e) => setNewQuestionType(e.target.value as ExamQuestionType)}
+                  aria-label="نوع السؤال الجديد"
+                  className="rounded-lg border border-[#4a5328]/50 bg-[#fbf7f6] px-2.5 py-1.5 text-xs font-bold text-[#111111] outline-none focus:border-[#9e1b32]"
+                >
+                  {QUESTION_TYPES.map((t) => (
+                    <option key={t} value={t}>
+                      {EXAM_QUESTION_TYPE_LABELS[t]}
+                    </option>
+                  ))}
+                </select>
+                <button
+                  type="button"
+                  onClick={() => {
+                    if (!isEditing) setIsEditing(true);
+                    addQuestion(newQuestionType);
+                  }}
+                  aria-label="إضافة سؤال أو حقل جديد"
+                  title="إضافة حقل / سؤال"
+                  className="inline-flex min-h-[34px] items-center gap-1.5 rounded-lg bg-[#9e1b32] px-3.5 text-xs font-bold text-white shadow-sm hover:bg-[#7d1426]"
+                >
+                  <Plus className="h-4 w-4" />
+                  <span>إضافة سؤال / حقل</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={handleToggleEdit}
+                  aria-label={isEditing ? 'إنهاء التعديل' : 'تعديل القالب'}
+                  title={isEditing ? 'إنهاء التعديل' : 'تعديل القالب'}
+                  className={`inline-flex min-h-[34px] items-center gap-1.5 rounded-lg border px-3 text-xs font-bold transition-colors ${
+                    isEditing
+                      ? 'border-[#3f4a20] bg-[#3f4a20] text-white'
+                      : 'border-[#9e1b32]/40 bg-white text-[#9e1b32] hover:bg-[#fbf7f6]'
+                  }`}
+                >
+                  <Pencil className="h-3.5 w-3.5" />
+                  <span>{isEditing ? 'إنهاء التعديل' : 'تعديل'}</span>
+                </button>
+              </div>
             </div>
           </div>
 

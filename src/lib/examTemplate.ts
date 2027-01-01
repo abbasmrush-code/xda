@@ -3,6 +3,7 @@ import type {
   ExamPaperData,
   ExamQuestion,
   ExamQuestionType,
+  ExamTableRow,
   StudyDocument,
 } from '../types';
 import { toArabicDigits } from './researchStructure';
@@ -34,11 +35,7 @@ export function createQuestionByType(type: ExamQuestionType): ExamQuestion {
         type,
         prompt: 'املأ الفراغات التالية بما يناسبها:',
         marks: 20,
-        items: [
-          'تُعدّ .......... الأساس الأول في بناء المعرفة العلمية.',
-          'تقع عاصمة جمهورية العراق .......... على ضفاف نهر دجلة.',
-          'من أبرز قواعد الكتابة الصحيحة وضوح .......... وسلامة الإملاء.',
-        ],
+        items: ['', '', ''],
       };
     case 'define':
       return {
@@ -47,7 +44,7 @@ export function createQuestionByType(type: ExamQuestionType): ExamQuestion {
         prompt: 'عرّف كل مما يأتي:',
         marks: 20,
         defineLayout: 'inline',
-        items: ['المفهوم الأول', 'المفهوم الثاني', 'المفهوم الثالث', 'المفهوم الرابع'],
+        items: ['', '', '', ''],
       };
     case 'two_branches':
       return {
@@ -55,8 +52,8 @@ export function createQuestionByType(type: ExamQuestionType): ExamQuestion {
         type,
         prompt: 'أجب عن الفرعين الآتيين:',
         marks: 20,
-        branchA: 'وضّح بإيجاز المقصود بالعنصر الأول مع ذكر مثال مناسب.',
-        branchB: 'عدّد ثلاث نقاط رئيسة توضّح أهمية الموضوع المدروس.',
+        branchA: '',
+        branchB: '',
       };
     case 'true_false':
       return {
@@ -64,11 +61,7 @@ export function createQuestionByType(type: ExamQuestionType): ExamQuestion {
         type,
         prompt: TRUE_FALSE_DEFAULT_PROMPT,
         marks: 20,
-        items: [
-          'القراءة المنهجية تساعد على تطوير مهارة التفكير الناقد.',
-          'يمكن إهمال ترتيب الخطوات عند حل المسائل العلمية.',
-          'يُكتب التاريخ الهجري والميلادي في أعلى الوثائق الرسمية.',
-        ],
+        items: ['', '', ''],
       };
     case 'mcq':
       return {
@@ -76,11 +69,7 @@ export function createQuestionByType(type: ExamQuestionType): ExamQuestion {
         type,
         prompt: 'اختر الإجابة الصحيحة مما بين الأقواس:',
         marks: 20,
-        items: [
-          'تُسمى الكلمة التي تدل على حدث مقترن بزمن معيّن (اسماً / فعلاً / حرفاً).',
-          'عدد أركان الجملة الاسمية هو (ركن واحد / ركنان / ثلاثة أركان).',
-          'نهاية الجملة الاستفهامية توضع علامة (؟ / ! / .).',
-        ],
+        items: ['', '', ''],
       };
   }
 }
@@ -109,7 +98,15 @@ export function createDefaultExamPaper(): ExamPaperData {
   };
 }
 
-export type ExamTemplateId = 'arabic' | 'math' | 'english';
+export function createScienceTableRow(): ExamTableRow {
+  return {
+    id: makeId('row'),
+    question: '',
+    answer: '',
+  };
+}
+
+export type ExamTemplateId = 'arabic' | 'math' | 'english' | 'science_primary';
 
 export interface ExamTemplatePreset {
   id: ExamTemplateId;
@@ -149,19 +146,15 @@ export const EXAM_TEMPLATES: ExamTemplatePreset[] = [
           type: 'two_branches',
           prompt: 'أوجد الناتج مع خطوات الحل لكل مما يأتي:',
           marks: 25,
-          branchA: 'بسّط المقدار الجبري الآتي واكتبه بأبسط صورة: ........................',
-          branchB: 'حل المعادلة التالية وتحقق من صحة الناتج: ........................',
+          branchA: '',
+          branchB: '',
         },
         {
           id: makeId('q'),
           type: 'fill_blank',
           prompt: 'أكمل الفراغات الآتية بما يناسبها رياضياً:',
           marks: 25,
-          items: [
-            'مجموع قياسات زوايا المثلث الداخلية يساوي .......... درجة.',
-            'ميل المستقيم الموازي لمحور السينات يساوي .......... .',
-            'محيط المستطيل يساوي ضعف .......... .',
-          ],
+          items: ['', '', ''],
         },
         {
           id: makeId('q'),
@@ -169,15 +162,15 @@ export const EXAM_TEMPLATES: ExamTemplatePreset[] = [
           prompt: 'عرّف أو اكتب القاعدة الرياضية لكل مما يأتي:',
           marks: 25,
           defineLayout: 'list',
-          items: ['مبرهنة فيثاغورس', 'قانون المميّز', 'المتتابعة الحسابية'],
+          items: ['', '', ''],
         },
         {
           id: makeId('q'),
           type: 'two_branches',
           prompt: 'أجب عن الفرعين الآتيين:',
           marks: 25,
-          branchA: 'جد مساحة دائرة نصف قطرها (٧ سم) مع كتابة القانون.',
-          branchB: 'بيّن نوع جذري المعادلة التربيعية الآتية باستخدام المميّز: ........................',
+          branchA: '',
+          branchB: '',
         },
       ],
       teacherName: 'الأستاذ / ................................',
@@ -206,45 +199,62 @@ export const EXAM_TEMPLATES: ExamTemplatePreset[] = [
           type: 'true_false',
           prompt: 'Q1/ Read the passage carefully and write (True) or (False):',
           marks: 25,
-          items: [
-            'Ali goes to school every morning at seven o’clock. (      )',
-            'He studies English and Science in his classroom. (      )',
-            'Reading books helps students learn new words. (      )',
-          ],
+          items: ['', '', ''],
         },
         {
           id: makeId('q'),
           type: 'mcq',
           prompt: 'Q2/ Choose the correct word between brackets:',
           marks: 25,
-          items: [
-            'She (is / are / am) a clever student.',
-            'Yesterday we (visit / visited / visiting) the museum.',
-            'There (is / are) three books on the desk.',
-          ],
+          items: ['', '', ''],
         },
         {
           id: makeId('q'),
           type: 'fill_blank',
           prompt: 'Q3/ Fill in the blanks with suitable words:',
           marks: 25,
-          items: [
-            'My favourite subject at school is ............... .',
-            'The capital of Iraq is ............... .',
-            'Good morning, ............... are you today?',
-          ],
+          items: ['', '', ''],
         },
         {
           id: makeId('q'),
           type: 'two_branches',
           prompt: 'Q4/ Do as required:',
           marks: 25,
-          branchA: 'Write the missing letters: sch_ol , teac_er , Iraq_ .',
-          branchB: 'Punctuate: (are you coming to baghdad on monday)',
+          branchA: '',
+          branchB: '',
         },
       ],
       teacherName: 'Teacher: ............................',
       closingText: 'Good Luck to All Students',
+    }),
+  },
+  {
+    id: 'science_primary',
+    name: 'قالب علوم اسئلة ابتدائية',
+    description:
+      'قالب جدول أسئلة وإجابة للعلوم الابتدائية (٢٢ صفاً فارغاً) بإطار فيروزي وذهبي، مع تعديل مستقل للترويسة والجدول والتذييل.',
+    badge: 'جدول ٢٢ صفاً · فارغ',
+    build: () => ({
+      layout: 'science_table',
+      ministryName: 'جمهورية العراق',
+      schoolName: 'مدرسة ....................',
+      examTitle: 'أسئلة امتحانات نصف السنة',
+      academicYear: '٢٠٢٦ - ٢٠٢٧',
+      round: 'الأول',
+      subject: 'العلوم',
+      grade: 'الثاني ابتدائي',
+      examDate: '',
+      duration: '',
+      note: '',
+      questions: [],
+      tableHeaders: {
+        index: 'ت',
+        question: 'السؤال',
+        answer: 'الإجابة',
+      },
+      tableRows: Array.from({ length: 22 }, () => createScienceTableRow()),
+      teacherName: 'معلم/ة المادة: ....................',
+      closingText: 'تمنياتي لكم بالنجاح والتوفيق',
     }),
   },
 ];
@@ -276,6 +286,34 @@ export function calculateTotalMarks(questions: ExamQuestion[]): number {
 }
 
 export function formatExamPaperAsText(exam: ExamPaperData): string {
+  if (exam.layout === 'science_table') {
+    const th = exam.tableHeaders ?? { index: 'ت', question: 'السؤال', answer: 'الإجابة' };
+    const rows = exam.tableRows ?? [];
+    const header = [
+      (exam.ministryName || 'جمهورية العراق').trim(),
+      `إدارة ${exam.schoolName.trim()} | الصف: ${exam.grade.trim()}`,
+      `${exam.examTitle.trim()} | للعام الدراسي ${exam.academicYear.trim()} | الدور ${exam.round}`,
+      `المادة: ${exam.subject.trim()}`,
+      '—'.repeat(30),
+      `${th.index} | ${th.question} | ${th.answer}`,
+    ].filter(Boolean);
+
+    const rowLines = rows.map((row, idx) => {
+      const q = row.question.trim();
+      const a = row.answer.trim();
+      if (!q && !a) return `${toArabicDigits(idx + 1)}.`;
+      return `${toArabicDigits(idx + 1)}. ${q}${a ? ` — ${a}` : ''}`;
+    });
+
+    const footer = [
+      '—'.repeat(30),
+      exam.teacherName.trim(),
+      exam.closingText.trim(),
+    ].filter(Boolean);
+
+    return [...header, ...rowLines, ...footer].join('\n').trim();
+  }
+
   const header = [
     (exam.ministryName || 'وزارة التربية').trim(),
     `${exam.schoolName.trim()} | الصف: ${exam.grade.trim()}`,
@@ -297,6 +335,7 @@ export function formatExamPaperAsText(exam: ExamPaperData): string {
         .join('\n');
     }
     const items = (q.items ?? []).map((item) => item.trim()).filter(Boolean);
+    if (items.length === 0) return qHeader;
     if (q.type === 'define' && q.defineLayout === 'inline') {
       return `${qHeader}\n${items.map((t, i) => `${toArabicDigits(i + 1)}- ${t}`).join('   ،   ')}`;
     }
@@ -344,6 +383,53 @@ function estimateQuestionHeight(q: ExamQuestion): number {
  * Keeps header + note on page 1 and footer (teacher + closing phrase) on the last page.
  */
 export function paginateExamPaper(exam: ExamPaperData): A4ExamPage[] {
+  if (exam.layout === 'science_table') {
+    const rows = exam.tableRows ?? [];
+    const FIRST_PAGE_ROWS = 22;
+    const NEXT_PAGE_ROWS = 26;
+    if (rows.length === 0) {
+      return [
+        {
+          kind: 'exam',
+          pageNumber: 1,
+          totalPages: 1,
+          exam,
+          questions: [],
+          scienceRows: [],
+          startIndex: 0,
+          isFirstPage: true,
+          isLastPage: true,
+          withBorder: false,
+        },
+      ];
+    }
+
+    const chunks: Array<{ rows: ExamTableRow[]; startIndex: number }> = [];
+    let cursor = 0;
+    while (cursor < rows.length) {
+      const limit = cursor === 0 ? FIRST_PAGE_ROWS : NEXT_PAGE_ROWS;
+      chunks.push({
+        rows: rows.slice(cursor, cursor + limit),
+        startIndex: cursor,
+      });
+      cursor += limit;
+    }
+
+    const totalPages = chunks.length;
+    return chunks.map((chunk, idx) => ({
+      kind: 'exam',
+      pageNumber: idx + 1,
+      totalPages,
+      exam,
+      questions: [],
+      scienceRows: chunk.rows,
+      startIndex: chunk.startIndex,
+      isFirstPage: idx === 0,
+      isLastPage: idx === totalPages - 1,
+      withBorder: false,
+    }));
+  }
+
   const A4_CONTENT_HEIGHT = 1123 - 92; // 46px top + 46px bottom padding
   const HEADER_AND_NOTE_HEIGHT = 168;
   const FOOTER_HEIGHT = 82;

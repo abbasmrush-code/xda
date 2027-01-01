@@ -28,6 +28,11 @@ export default defineConfig(() => {
           if (fs.existsSync(distDir) && fs.existsSync(srcAssets)) {
             fs.cpSync(srcAssets, distAssets, {recursive: true, force: true});
           }
+          const rootVersionFile = path.resolve(configDir, 'version.json');
+          const distVersionFile = path.resolve(distDir, 'version.json');
+          if (fs.existsSync(distDir) && fs.existsSync(rootVersionFile)) {
+            fs.copyFileSync(rootVersionFile, distVersionFile);
+          }
         },
       },
     ],

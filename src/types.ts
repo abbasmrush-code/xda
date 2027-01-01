@@ -31,7 +31,14 @@ export interface ExamQuestion {
   branchB?: string;
 }
 
+export interface ExamTableRow {
+  id: string;
+  question: string;
+  answer: string;
+}
+
 export interface ExamPaperData {
+  layout?: 'standard' | 'science_table';
   ministryName?: string;
   schoolName: string;
   examTitle: string;
@@ -43,6 +50,12 @@ export interface ExamPaperData {
   duration: string;
   note: string;
   questions: ExamQuestion[];
+  tableHeaders?: {
+    index: string;
+    question: string;
+    answer: string;
+  };
+  tableRows?: ExamTableRow[];
   teacherName: string;
   closingText: string;
 }
@@ -252,6 +265,7 @@ export interface A4ExamPage {
   totalPages: number;
   exam: ExamPaperData;
   questions: ExamQuestion[];
+  scienceRows?: ExamTableRow[];
   startIndex: number;
   isFirstPage: boolean;
   isLastPage: boolean;

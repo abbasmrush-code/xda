@@ -162,7 +162,7 @@ export function PermissionsModal({
                     onClick={() => setOne(item.key, 'denied')}
                     className={`inline-flex min-h-[34px] items-center justify-center gap-1 rounded-lg px-2 text-[11px] font-bold transition-colors ${
                       !granted
-                        ? 'bg-[#9e1b32] text-white shadow-sm'
+                        ? 'bg-[#b3261e] text-white shadow-sm'
                         : 'text-[var(--on-surface-variant)] hover:text-[var(--on-surface)]'
                     }`}
                   >
@@ -188,14 +188,14 @@ export function PermissionsModal({
             <button
               type="button"
               onClick={() => setAll('granted')}
-              className="min-h-[38px] rounded-xl border border-[var(--outline-variant)] bg-[var(--surface-low)] px-3 text-xs font-bold text-[#3f4a20] transition-colors hover:bg-[var(--surface-container)] dark:text-[#b7c87e]"
+              className="min-h-[38px] rounded-xl border border-[var(--outline-variant)] bg-[var(--surface-low)] px-3 text-xs font-bold text-[var(--primary)] transition-colors hover:bg-[var(--surface-container)]"
             >
               الموافقة على الكل
             </button>
             <button
               type="button"
               onClick={() => setAll('denied')}
-              className="min-h-[38px] rounded-xl border border-[var(--outline-variant)] bg-[var(--surface-low)] px-3 text-xs font-bold text-[#9e1b32] transition-colors hover:bg-[var(--surface-container)] dark:text-[#f29aa7]"
+              className="min-h-[38px] rounded-xl border border-[var(--outline-variant)] bg-[var(--surface-low)] px-3 text-xs font-bold text-[#b3261e] transition-colors hover:bg-[var(--surface-container)] dark:text-[#f59c98]"
             >
               عدم الموافقة على الكل
             </button>

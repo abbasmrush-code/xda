@@ -15,6 +15,7 @@ import {
   FolderOpen,
   GraduationCap,
   Home,
+  Menu,
   Moon,
   MoreVertical,
   Palette,
@@ -23,6 +24,7 @@ import {
   Plus,
   Printer,
   RefreshCw,
+  RotateCw,
   Save,
   ScanLine,
   Search,
@@ -70,6 +72,7 @@ import {
   fetchCloudSnapshot,
   formatFirebaseErrorAr,
   getCloudSummary,
+  isCapacitorNative,
   resolveFirebaseRedirectResult,
   signInWithFirebaseGoogle,
   signOutFirebase,
@@ -88,6 +91,15 @@ import {
   saveHandoutBinary,
 } from './lib/handoutFiles';
 import { schedulePrintAfterPaint, triggerDownload } from './lib/shareFile';
+import { currentVersion } from './lib/appConfig';
+import {
+  applyAppUpdateAndReload,
+  checkForAppUpdate,
+  clearUpdateQueryParam,
+  triggerApkDownload,
+  type AppUpdateCheckResult,
+} from './lib/appUpdater';
+import { UpdateModal } from './components/UpdateModal';
 import { A4SheetRenderer } from './components/A4SheetRenderer';
 import { A4Viewer } from './components/A4Viewer';
 import { AttendanceRegister } from './components/AttendanceRegister';
@@ -127,6 +139,10 @@ const NAV_ITEMS: Array<{ id: NavTab; label: string; icon: typeof Home }> = [
   { id: 'settings', label: 'الإعدادات', icon: Settings },
 ];
 
+const HEADER_MOBILE_NAV_ITEMS = NAV_ITEMS.filter(
+  (item) => item.id === 'home' || item.id === 'files',
+);
+
 function formatDateAr(timestamp: number): string {
   return new Date(timestamp).toLocaleDateString('ar-EG', {
     year: 'numeric',
@@ -148,6 +164,11 @@ export default function App() {
   );
   const [isSyncing, setIsSyncing] = useState(false);
   const [isSigningIn, setIsSigningIn] = useState(false);
+  const [isCheckingUpdate, setIsCheckingUpdate] = useState(false);
+  const [isApplyingUpdate, setIsApplyingUpdate] = useState(false);
+  const [updateCheckResult, setUpdateCheckResult] = useState<AppUpdateCheckResult | null>(null);
+  const [updateModalOpen, setUpdateModalOpen] = useState(false);
+  const [sideMenuOpen, setSideMenuOpen] = useState(false);
   const [authReady, setAuthReady] = useState(false);
   const [googleUser, setGoogleUser] = useState<GoogleAccountProfile | null>(null);
   const [authError, setAuthError] = useState<string | null>(null);
@@ -375,6 +396,73 @@ export default function App() {
       active = false;
     };
   }, [showToast]);
+
+  // Check version.json silently on app open (and clean ?_updated param after reload)
+  useEffect(() => {
+    clearUpdateQueryParam();
+    let active = true;
+    void checkForAppUpdate().then((result) => {
+      if (!active) return;
+      if (result.hasUpdate) {
+        setUpdateCheckResult(result);
+      }
+    });
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  const updateAvailable = Boolean(updateCheckResult?.hasUpdate);
+
+  const openUpdateConfirmModal = useCallback((result: AppUpdateCheckResult) => {
+    setUpdateCheckResult(result);
+    setUpdateModalOpen(true);
+  }, []);
+
+  const handleUpdateNow = useCallback(async () => {
+    const apkUrl = updateCheckResult?.latest?.apkUrl;
+    if (isCapacitorNative() && apkUrl) {
+      triggerApkDownload(apkUrl);
+      setUpdateModalOpen(false);
+      showToast('جاري فتح رابط تنزيل الإصدار الجديد...');
+      return;
+    }
+
+    setIsApplyingUpdate(true);
+    showToast('جاري تحديث التطبيق...');
+    await applyAppUpdateAndReload();
+  }, [showToast, updateCheckResult]);
+
+  const handleCheckAppUpdate = useCallback(async () => {
+    if (isCheckingUpdate || isApplyingUpdate) return;
+    if (updateAvailable && updateCheckResult) {
+      openUpdateConfirmModal(updateCheckResult);
+      return;
+    }
+
+    setIsCheckingUpdate(true);
+    const minSpin = new Promise((resolve) => window.setTimeout(resolve, 600));
+    try {
+      const [result] = await Promise.all([checkForAppUpdate(), minSpin]);
+      setUpdateCheckResult(result.hasUpdate ? result : null);
+      if (result.hasUpdate) {
+        openUpdateConfirmModal(result);
+      } else if (result.error) {
+        showToast('تعذّر التحقق من التحديثات حالياً. تأكد من الاتصال بالإنترنت.');
+      } else {
+        showToast(`أنت تستخدم أحدث إصدار من التطبيق (${currentVersion})`);
+      }
+    } finally {
+      setIsCheckingUpdate(false);
+    }
+  }, [
+    isApplyingUpdate,
+    isCheckingUpdate,
+    openUpdateConfirmModal,
+    showToast,
+    updateAvailable,
+    updateCheckResult,
+  ]);
 
   // Sync theme attribute on <html>
   useEffect(() => {
@@ -901,6 +989,7 @@ export default function App() {
 
   const handleSelectNav = (tab: NavTab) => {
     setActiveTab(tab);
+    setSideMenuOpen(false);
     if (tab !== 'research') setEditingResearch(null);
     setEditingExamDoc(null);
     if (tab === 'exams') {
@@ -917,30 +1006,63 @@ export default function App() {
 
   return (
     <>
-      <div className="app-root flex min-h-screen flex-col bg-[var(--surface)] text-[var(--on-surface)] pb-24 lg:pb-10">
+      <div className="app-root flex min-h-screen flex-col bg-[var(--surface)] text-[var(--on-surface)] pb-16">
         {/* Top Bar: Clean 3-zone desktop contract, compact sticky mobile bar */}
-        <header className="sticky top-0 z-20 border-b border-[var(--outline-variant)] bg-[var(--surface)]/95 backdrop-blur-md">
-          <div className="mx-auto flex h-14 max-w-6xl items-center justify-between gap-4 px-4 lg:h-16 lg:gap-8 lg:px-6">
+        <header className="sticky top-0 z-20 border-b border-[var(--outline-subtle)] bg-[var(--surface)]/92 backdrop-blur-md">
+          <div className="mx-auto flex h-14 max-w-6xl items-center justify-between gap-1.5 px-2.5 sm:gap-4 sm:px-4 lg:h-16 lg:gap-8 lg:px-6">
             {/* Zone 1: Brand wordmark */}
             <button
               type="button"
               onClick={() => handleSelectNav('home')}
-              className="flex items-center gap-2.5 whitespace-nowrap shrink-0"
+              className="flex items-center gap-1.5 sm:gap-2 whitespace-nowrap shrink-0"
             >
-              <span className="flex h-9 w-9 shrink-0 items-center justify-center lg:h-10 lg:w-10">
+              <span className="flex h-8 w-8 shrink-0 items-center justify-center sm:h-9 sm:w-9 lg:h-10 lg:w-10">
                 <img
                   src="/icon.png"
                   alt="شعار تطبيق كلمات"
                   width={40}
                   height={40}
-                  className="h-full w-full rounded-xl object-contain drop-shadow-sm"
+                  className="h-full w-full rounded-full object-contain drop-shadow-sm"
                 />
               </span>
-              <span className="text-xl font-extrabold tracking-tight">كلمات</span>
+              <span className="text-base font-extrabold tracking-tight sm:text-xl">كلمات</span>
             </button>
 
-            {/* Zone 2: Desktop single-line nav links */}
-            <nav className="hidden items-center gap-6 lg:flex" aria-label="التنقل الرئيسي">
+            {/* Zone 2: Mobile compact pill (Home & Files) */}
+            <nav
+              className="flex items-center gap-0.5 rounded-full border border-[var(--outline-variant)] bg-[var(--surface-card)] p-0.5 shadow-[0_6px_18px_-8px_rgba(19,34,32,0.16)] lg:hidden"
+              aria-label="التنقل السريع"
+            >
+              {HEADER_MOBILE_NAV_ITEMS.map((item) => {
+                const Icon = item.icon;
+                const isActive = activeTab === item.id;
+                return (
+                  <button
+                    key={item.id}
+                    type="button"
+                    onClick={() => handleSelectNav(item.id)}
+                    aria-label={item.label}
+                    title={item.label}
+                    className={`inline-flex h-8 w-8 items-center justify-center rounded-full transition-all sm:h-9 sm:w-auto sm:gap-1.5 sm:px-3 ${
+                      isActive
+                        ? 'bg-[var(--pill-dark)] text-[var(--pill-dark-ink)] shadow-sm'
+                        : 'text-[var(--on-surface-variant)] hover:bg-[var(--surface-low)] hover:text-[var(--on-surface)]'
+                    }`}
+                  >
+                    <Icon className="h-[17px] w-[17px] shrink-0" />
+                    <span className="hidden text-xs font-bold whitespace-nowrap sm:inline">
+                      {item.label}
+                    </span>
+                  </button>
+                );
+              })}
+            </nav>
+
+            {/* Zone 2: Desktop floating white pill nav bar */}
+            <nav
+              className="hidden items-center gap-1 rounded-full border border-[var(--outline-variant)] bg-[var(--surface-card)] p-1 shadow-[0_6px_22px_-8px_rgba(19,34,32,0.14)] lg:flex"
+              aria-label="التنقل الرئيسي"
+            >
               {NAV_ITEMS.map((item) => {
                 const isActive = activeTab === item.id;
                 return (
@@ -948,10 +1070,10 @@ export default function App() {
                     key={item.id}
                     type="button"
                     onClick={() => handleSelectNav(item.id)}
-                    className={`border-b-2 py-1 text-sm font-bold whitespace-nowrap shrink-0 transition-colors ${
+                    className={`rounded-full px-4 py-1.5 text-sm font-bold whitespace-nowrap shrink-0 transition-all ${
                       isActive
-                        ? 'border-[var(--primary)] text-[var(--primary)]'
-                        : 'border-transparent text-[var(--on-surface-variant)] hover:text-[var(--on-surface)]'
+                        ? 'bg-[var(--pill-dark)] text-[var(--pill-dark-ink)] shadow-sm'
+                        : 'text-[var(--on-surface-variant)] hover:bg-[var(--surface-low)] hover:text-[var(--on-surface)]'
                     }`}
                   >
                     {item.label}
@@ -961,55 +1083,33 @@ export default function App() {
             </nav>
 
             {/* Zone 3: Actions */}
-            <div className="flex items-center gap-1.5 shrink-0">
-              <button
-                type="button"
-                onClick={() => void handleShareApp()}
-                className="inline-flex min-h-[40px] min-w-[40px] items-center justify-center rounded-full bg-[var(--primary)] text-[var(--on-primary)] shadow-sm transition-transform hover:scale-105 hover:bg-[var(--primary-hover)] active:scale-95"
-                aria-label="مشاركة التطبيق"
-                title="مشاركة التطبيق"
-              >
-                <Share2 className="h-[18px] w-[18px]" />
-              </button>
+            <div className="flex items-center gap-1 sm:gap-2 shrink-0">
               <button
                 type="button"
                 onClick={() => setScannerOpen(true)}
-                className="inline-flex min-h-[40px] min-w-[40px] items-center justify-center rounded-full bg-[var(--surface-low)] text-[var(--primary)] transition-colors hover:bg-[var(--surface-container)]"
+                className="inline-flex h-8 w-8 sm:h-10 sm:w-10 items-center justify-center rounded-full border border-[var(--outline-variant)] bg-[var(--surface-card)] text-[var(--primary)] shadow-xs transition-colors hover:border-[var(--primary)]/45 hover:bg-[var(--surface-variant)]"
                 aria-label="الماسح الضوئي (سكنر)"
                 title="سكنر المستندات"
               >
-                <ScanLine className="h-[18px] w-[18px]" />
+                <ScanLine className="h-[16px] w-[16px] sm:h-[18px] sm:w-[18px]" />
               </button>
               <button
                 type="button"
                 onClick={handleToggleTheme}
-                className="inline-flex min-h-[40px] min-w-[40px] items-center justify-center rounded-full bg-[var(--surface-low)] text-[var(--on-surface-variant)] transition-colors hover:bg-[var(--surface-container)]"
+                className="hidden sm:inline-flex h-9 w-9 sm:h-10 sm:w-10 items-center justify-center rounded-full border border-[var(--outline-variant)] bg-[var(--surface-card)] text-[var(--on-surface-variant)] shadow-xs transition-colors hover:border-[var(--primary)]/45 hover:text-[var(--primary)]"
                 aria-label={settings.theme === 'dark' ? 'التبديل إلى الوضع الفاتح' : 'التبديل إلى الوضع الداكن'}
               >
-                {settings.theme === 'dark' ? <Sun className="h-[18px] w-[18px]" /> : <Moon className="h-[18px] w-[18px]" />}
-              </button>
-              <button
-                type="button"
-                onClick={handleSyncCloud}
-                className={`relative inline-flex min-h-[40px] min-w-[40px] items-center justify-center rounded-full bg-[var(--surface-low)] text-[var(--on-surface-variant)] transition-colors hover:bg-[var(--surface-container)] ${
-                  !accountsGranted && permissionsState.hasPrompted ? 'opacity-50' : ''
-                }`}
-                aria-label="مزامنة Firebase"
-                title={!accountsGranted && permissionsState.hasPrompted ? 'إذن الحسابات مرفوض' : statusText}
-              >
-                <RefreshCw className={`h-[18px] w-[18px] ${isSyncing ? 'animate-spin' : ''}`} />
-                {pendingCount > 0 && googleUser && accountsGranted && (
-                  <span
-                    className="absolute right-2 top-2 h-2 w-2 rounded-full bg-[var(--accent)]"
-                    aria-hidden="true"
-                  />
+                {settings.theme === 'dark' ? (
+                  <Sun className="h-[17px] w-[17px] sm:h-[18px] sm:w-[18px]" />
+                ) : (
+                  <Moon className="h-[17px] w-[17px] sm:h-[18px] sm:w-[18px]" />
                 )}
               </button>
               {googleUser ? (
                 <button
                   type="button"
                   onClick={() => handleSelectNav('settings')}
-                  className="inline-flex min-h-[38px] items-center gap-2 rounded-full border border-[var(--outline-variant)] bg-[var(--surface-card)] py-1 pr-1 pl-3 text-xs font-bold whitespace-nowrap shrink-0 hover:border-[var(--primary)]"
+                  className="inline-flex min-h-[36px] sm:min-h-[38px] items-center gap-2 rounded-full border border-[var(--outline-variant)] bg-[var(--surface-card)] py-1 pr-1 pl-1 sm:pl-3 text-xs font-bold whitespace-nowrap shrink-0 shadow-xs hover:border-[var(--primary)]"
                   title={googleUser.email}
                 >
                   {googleUser.picture ? (
@@ -1020,14 +1120,14 @@ export default function App() {
                       className="h-7 w-7 rounded-full object-cover"
                     />
                   ) : (
-                    <span className="flex h-7 w-7 items-center justify-center rounded-full bg-[var(--primary)] text-[11px] font-bold text-[var(--on-primary)]">
+                    <span className="flex h-7 w-7 items-center justify-center rounded-full bg-[var(--pill-dark)] text-[11px] font-bold text-[var(--pill-dark-ink)]">
                       {googleUser.name.slice(0, 1)}
                     </span>
                   )}
                   <span className="hidden max-w-[96px] truncate sm:inline">{googleUser.name}</span>
                 </button>
               ) : (
-                <div className={!accountsGranted && permissionsState.hasPrompted ? 'opacity-55' : ''}>
+                <div className={`flex items-center shrink-0 ${!accountsGranted && permissionsState.hasPrompted ? 'opacity-55' : ''}`}>
                   <GoogleSignInButton
                     compact
                     disabled={isSigningIn}
@@ -1044,15 +1144,233 @@ export default function App() {
               )}
               <button
                 type="button"
-                onClick={() => openNewDocModal(activeTab === 'exams' ? 'أسئلة امتحانات' : 'ملازم ومذكرات')}
-                className="hidden min-h-[40px] items-center gap-1.5 rounded-xl bg-[var(--primary)] px-4 text-xs font-bold whitespace-nowrap shrink-0 text-[var(--on-primary)] transition-colors hover:bg-[var(--primary-hover)] lg:inline-flex"
+                onClick={() => setSideMenuOpen((prev) => !prev)}
+                aria-label="القائمة الجانبية"
+                aria-expanded={sideMenuOpen}
+                aria-controls="app-side-menu"
+                title={
+                  updateAvailable
+                    ? 'القائمة — يتوفر تحديث جديد'
+                    : pendingCount > 0 && googleUser && accountsGranted
+                      ? 'القائمة — توجد تغييرات بانتظار المزامنة'
+                      : 'القائمة'
+                }
+                className={`relative inline-flex h-8 w-8 sm:h-10 sm:w-10 items-center justify-center rounded-full transition-colors ${
+                  sideMenuOpen
+                    ? 'bg-[var(--pill-dark)] text-[var(--pill-dark-ink)] shadow-sm'
+                    : 'border border-[var(--outline-variant)] bg-[var(--surface-card)] text-[var(--on-surface)] shadow-xs hover:border-[var(--primary)]/45 hover:text-[var(--primary)]'
+                }`}
               >
-                <Plus className="h-4 w-4" />
-                <span>ملف جديد</span>
+                <Menu className="h-[17px] w-[17px] sm:h-5 sm:w-5" />
+                {(updateAvailable || (pendingCount > 0 && googleUser && accountsGranted)) && !sideMenuOpen && (
+                  <span
+                    className="absolute right-1.5 top-1.5 h-2.5 w-2.5 rounded-full bg-[var(--accent)] ring-2 ring-[var(--surface-card)]"
+                    aria-hidden="true"
+                  />
+                )}
               </button>
             </div>
           </div>
         </header>
+
+        {/* Side Dropdown / Drawer Menu (opens on the side of the Menu button) */}
+        {sideMenuOpen && (
+          <div
+            className="no-print fixed inset-0 z-50 flex justify-end bg-black/45 backdrop-blur-[2px]"
+            onClick={(e) => {
+              if (e.target === e.currentTarget) setSideMenuOpen(false);
+            }}
+            onKeyDown={(e) => {
+              if (e.key === 'Escape') setSideMenuOpen(false);
+            }}
+            role="presentation"
+          >
+            <aside
+              id="app-side-menu"
+              dir="rtl"
+              role="dialog"
+              aria-modal="true"
+              aria-label="القائمة الجانبية"
+              className="flex h-full w-72 max-w-[82vw] flex-col border-r border-[var(--outline-variant)] bg-[var(--surface-card)] p-4 text-[var(--on-surface)] shadow-2xl"
+            >
+              {/* Drawer Header */}
+              <div className="mb-4 flex items-center justify-between border-b border-[var(--outline-subtle)] pb-3">
+                <div className="flex items-center gap-2.5">
+                  <img
+                    src="/icon.png"
+                    alt="شعار تطبيق كلمات"
+                    width={32}
+                    height={32}
+                    className="h-8 w-8 rounded-full object-contain drop-shadow-xs"
+                  />
+                  <span className="text-base font-extrabold">كلمات</span>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setSideMenuOpen(false)}
+                  aria-label="رجوع"
+                  title="رجوع"
+                  className="inline-flex min-h-[34px] items-center gap-1 rounded-xl bg-[var(--surface-low)] px-2.5 text-xs font-extrabold text-[var(--on-surface)] transition-colors hover:bg-[var(--surface-container)]"
+                >
+                  <ArrowRight className="h-4 w-4" />
+                  <span>رجوع</span>
+                </button>
+              </div>
+
+              {/* Menu Items */}
+              <div className="space-y-2">
+                <button
+                  type="button"
+                  onClick={() => handleSelectNav('settings')}
+                  className={`flex w-full items-center gap-3 rounded-xl px-3.5 py-3 text-right text-sm font-bold transition-colors ${
+                    activeTab === 'settings'
+                      ? 'bg-[var(--pill-dark)] text-[var(--pill-dark-ink)] shadow-sm'
+                      : 'bg-[var(--surface-low)] text-[var(--on-surface)] hover:bg-[var(--surface-container)]'
+                  }`}
+                >
+                  <span
+                    className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-lg ${
+                      activeTab === 'settings'
+                        ? 'bg-white/15 text-[var(--pill-dark-ink)]'
+                        : 'bg-[var(--surface-card)] text-[var(--primary)] shadow-xs'
+                    }`}
+                  >
+                    <Settings className="h-[18px] w-[18px]" />
+                  </span>
+                  <span className="flex-1">الإعدادات</span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={handleToggleTheme}
+                  className="flex w-full items-center justify-between gap-3 rounded-xl bg-[var(--surface-low)] px-3.5 py-3 text-right text-sm font-bold text-[var(--on-surface)] transition-colors hover:bg-[var(--surface-container)]"
+                  aria-label={
+                    settings.theme === 'dark'
+                      ? 'التبديل إلى الوضع النهاري'
+                      : 'التبديل إلى الوضع الليلي'
+                  }
+                >
+                  <div className="flex items-center gap-3">
+                    <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-[var(--surface-card)] text-[var(--primary)] shadow-xs">
+                      {settings.theme === 'dark' ? (
+                        <Sun className="h-[18px] w-[18px]" />
+                      ) : (
+                        <Moon className="h-[18px] w-[18px]" />
+                      )}
+                    </span>
+                    <div className="text-right">
+                      <p className="text-sm font-bold leading-snug">
+                        {settings.theme === 'dark' ? 'الوضع النهاري' : 'الوضع الليلي'}
+                      </p>
+                      <p className="text-[11px] font-normal text-[var(--on-surface-variant)]">
+                        {settings.theme === 'dark' ? 'مفعّل حالياً: الليلي' : 'مفعّل حالياً: النهاري'}
+                      </p>
+                    </div>
+                  </div>
+                  <span
+                    aria-hidden="true"
+                    className={`relative inline-flex h-6 w-11 shrink-0 items-center rounded-full transition-colors ${
+                      settings.theme === 'dark' ? 'bg-[var(--primary)]' : 'bg-[var(--outline-variant)]'
+                    }`}
+                  >
+                    <span
+                      className={`inline-block h-4 w-4 rounded-full bg-white shadow transition-transform ${
+                        settings.theme === 'dark' ? '-translate-x-6' : '-translate-x-1'
+                      }`}
+                    />
+                  </span>
+                </button>
+
+                <button
+                  type="button"
+                  disabled={isSyncing}
+                  onClick={() => {
+                    setSideMenuOpen(false);
+                    void handleSyncCloud();
+                  }}
+                  className={`flex w-full items-center gap-3 rounded-xl bg-[var(--surface-low)] px-3.5 py-3 text-right text-sm font-bold text-[var(--on-surface)] transition-colors hover:bg-[var(--surface-container)] disabled:opacity-60 ${
+                    !accountsGranted && permissionsState.hasPrompted ? 'opacity-60' : ''
+                  }`}
+                >
+                  <span className="relative flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-[var(--surface-card)] text-[var(--primary)] shadow-xs">
+                    <RefreshCw className={`h-[18px] w-[18px] ${isSyncing ? 'animate-spin' : ''}`} />
+                    {pendingCount > 0 && googleUser && accountsGranted && (
+                      <span
+                        className="absolute -top-0.5 -right-0.5 h-2.5 w-2.5 rounded-full bg-[var(--accent)] ring-2 ring-[var(--surface-card)]"
+                        aria-hidden="true"
+                      />
+                    )}
+                  </span>
+                  <div className="flex-1 text-right">
+                    <p className="text-sm font-bold leading-snug">المزامنة</p>
+                    <p className="text-[11px] font-normal text-[var(--on-surface-variant)]">
+                      {!accountsGranted && permissionsState.hasPrompted
+                        ? 'إذن الحسابات مرفوض'
+                        : isSyncing
+                          ? 'جاري المزامنة...'
+                          : pendingCount > 0 && googleUser
+                            ? `${pendingCount} تغييرات بانتظار الرفع`
+                            : statusText}
+                    </p>
+                  </div>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => {
+                    setSideMenuOpen(false);
+                    void handleShareApp();
+                  }}
+                  className="flex w-full items-center gap-3 rounded-xl bg-[var(--surface-low)] px-3.5 py-3 text-right text-sm font-bold text-[var(--on-surface)] transition-colors hover:bg-[var(--surface-container)]"
+                >
+                  <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-[var(--surface-card)] text-[var(--primary)] shadow-xs">
+                    <Share2 className="h-[18px] w-[18px]" />
+                  </span>
+                  <div className="flex-1 text-right">
+                    <p className="text-sm font-bold leading-snug">مشاركة التطبيق</p>
+                    <p className="text-[11px] font-normal text-[var(--on-surface-variant)]">
+                      إرسال رابط تطبيق كلمات
+                    </p>
+                  </div>
+                </button>
+
+                <button
+                  type="button"
+                  disabled={isApplyingUpdate}
+                  onClick={() => {
+                    setSideMenuOpen(false);
+                    void handleCheckAppUpdate();
+                  }}
+                  className={`flex w-full items-center gap-3 rounded-xl px-3.5 py-3 text-right text-sm font-bold transition-colors ${
+                    updateAvailable
+                      ? 'bg-[var(--primary)]/12 text-[var(--primary)] ring-1 ring-[var(--primary)]/35 hover:bg-[var(--primary)]/20'
+                      : 'bg-[var(--surface-low)] text-[var(--on-surface)] hover:bg-[var(--surface-container)]'
+                  }`}
+                >
+                  <span className="relative flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-[var(--surface-card)] text-[var(--primary)] shadow-xs">
+                    <RotateCw
+                      className={`h-[18px] w-[18px] ${
+                        isCheckingUpdate || isApplyingUpdate || updateAvailable ? 'animate-spin' : ''
+                      }`}
+                    />
+                    {updateAvailable && (
+                      <span
+                        className="absolute -top-0.5 -right-0.5 h-2.5 w-2.5 rounded-full bg-[var(--accent)] ring-2 ring-[var(--surface-card)]"
+                        aria-hidden="true"
+                      />
+                    )}
+                  </span>
+                  <div className="flex-1 text-right">
+                    <p className="text-sm font-bold leading-snug">تحديث التطبيق</p>
+                    <p className="text-[11px] font-normal text-[var(--on-surface-variant)]">
+                      {updateAvailable ? 'يتوفر إصدار جديد' : 'فحص وجود تحديث جديد'}
+                    </p>
+                  </div>
+                </button>
+              </div>
+            </aside>
+          </div>
+        )}
 
         {/* Main workspace */}
         <main className="mx-auto w-full max-w-6xl flex-1 space-y-6 px-4 py-5 lg:px-6 lg:py-7">
@@ -1266,7 +1584,7 @@ export default function App() {
                         </button>
                       </div>
 
-                      <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-3">
+                      <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2 lg:grid-cols-4">
                         {EXAM_TEMPLATES.map((tpl, idx) => (
                           <article
                             key={tpl.id}
@@ -1498,7 +1816,7 @@ export default function App() {
                                                 }}
                                                 className="flex w-full items-center gap-2.5 px-3 py-2 text-xs font-bold text-[var(--on-surface)] transition-colors hover:bg-[var(--surface-low)]"
                                               >
-                                                <Save className="h-3.5 w-3.5 text-[#3f4a20] dark:text-[#b7c87e]" />
+                                                <Save className="h-3.5 w-3.5 text-[var(--primary)]" />
                                                 <span>حفظ</span>
                                               </button>
 
@@ -1509,7 +1827,7 @@ export default function App() {
                                                   setNoteMenuDocId(null);
                                                   void handleDeleteDoc(doc.id);
                                                 }}
-                                                className="flex w-full items-center gap-2.5 px-3 py-2 text-xs font-bold text-[#9e1b32] transition-colors hover:bg-[var(--error-container)]/40 dark:text-[#f29aa7]"
+                                                className="flex w-full items-center gap-2.5 px-3 py-2 text-xs font-bold text-[#b3261e] transition-colors hover:bg-[var(--error-container)]/50 dark:text-[#f59c98]"
                                               >
                                                 <Trash2 className="h-3.5 w-3.5" />
                                                 <span>حذف</span>
@@ -1833,9 +2151,9 @@ export default function App() {
                         <ClipboardList className="h-6 w-6" />
                       </span>
                       <div>
-                        <h2 className="text-base font-bold">قوالب كتابة الأسئلة (٣ قوالب)</h2>
+                        <h2 className="text-base font-bold">قوالب كتابة الأسئلة (٤ قوالب)</h2>
                         <p className="mt-0.5 text-xs text-[var(--on-surface-variant)]">
-                          ورقة امتحان واحدة متواصلة من الترويسة إلى التذييل. اضغط أيقونة القلم أعلى يسار القالب للتعديل المباشر.
+                          قوالب امتحانات جاهزة من الترويسة إلى التذييل، مع تصدير ومشاركة بصيغتي Word وPDF.
                         </p>
                       </div>
                     </div>
@@ -1849,7 +2167,7 @@ export default function App() {
                     </button>
                   </div>
 
-                  <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+                  <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
                     {EXAM_TEMPLATES.map((tpl, idx) => (
                       <article
                         key={tpl.id}
@@ -2196,31 +2514,19 @@ export default function App() {
           )}
         </main>
 
-        {/* Mobile Bottom Navigation (5 Tabs) */}
-        <nav
-          className="fixed inset-x-0 bottom-0 z-20 grid grid-cols-5 gap-1 border-t border-[var(--outline-variant)] bg-[var(--surface-card)]/95 px-2 pt-1.5 pb-safe backdrop-blur-md lg:hidden"
-          aria-label="التنقل السفلي"
+        {/* Bottom Notice Bar */}
+        <footer
+          role="contentinfo"
+          className="no-print fixed inset-x-0 bottom-0 z-20 border-t border-[var(--outline-variant)] bg-[var(--surface-card)]/95 px-4 pt-2 pb-[max(0.5rem,env(safe-area-inset-bottom))] backdrop-blur-md shadow-[0_-4px_20px_-8px_rgba(19,34,32,0.12)]"
         >
-          {NAV_ITEMS.map((item) => {
-            const Icon = item.icon;
-            const isActive = activeTab === item.id;
-            return (
-              <button
-                key={item.id}
-                type="button"
-                onClick={() => handleSelectNav(item.id)}
-                className={`flex min-h-[48px] flex-col items-center justify-center gap-0.5 rounded-xl px-1 text-[11px] font-bold transition-colors ${
-                  isActive
-                    ? 'bg-[var(--surface-variant)] text-[var(--primary)]'
-                    : 'text-[var(--on-surface-variant)]'
-                }`}
-              >
-                <Icon className="h-[19px] w-[19px]" />
-                <span className="whitespace-nowrap">{item.label}</span>
-              </button>
-            );
-          })}
-        </nav>
+          <p className="mx-auto flex max-w-6xl items-center justify-center gap-2 text-center text-xs font-bold text-[var(--on-surface-variant)]">
+            <span
+              className="inline-block h-2 w-2 shrink-0 rounded-full bg-[var(--accent)]"
+              aria-hidden="true"
+            />
+            <span>نسخة مؤقتة لغرض الفائدة... بإنتظار التحديث النهائي</span>
+          </p>
+        </footer>
 
         {/* Document Create/Edit Modal */}
         <DocumentModal
@@ -2416,6 +2722,18 @@ export default function App() {
             </div>
           </div>
         )}
+
+        {/* App Update Modal */}
+        <UpdateModal
+          open={updateModalOpen}
+          result={updateCheckResult}
+          isUpdating={isApplyingUpdate}
+          isNativeAndroid={isCapacitorNative()}
+          onClose={() => {
+            if (!isApplyingUpdate) setUpdateModalOpen(false);
+          }}
+          onUpdateNow={() => void handleUpdateNow()}
+        />
 
         {/* Toast Notification */}
         {toastMsg && (

@@ -29,6 +29,7 @@ import {
 } from '../lib/permissions';
 import { paginateDocument, paginateResearch } from '../lib/a4Pagination';
 import {
+  buildExamWordDocBlob,
   buildPlainTextBlob,
   buildWordDocBlob,
   formatBytesAr,
@@ -106,6 +107,7 @@ export function ShareFileModal({
         text: '',
         pages: [] as A4Page[],
         allowTextFormats: false,
+        isExamDoc: false,
       };
     }
     if (target.kind === 'pages') {
@@ -114,6 +116,7 @@ export function ShareFileModal({
         text: target.text,
         pages: target.pages,
         allowTextFormats: true,
+        isExamDoc: false,
       };
     }
     if (target.kind === 'research') {
@@ -122,13 +125,17 @@ export function ShareFileModal({
         text: formatResearchForShare(target.paper),
         pages: paginateResearch(target.paper),
         allowTextFormats: true,
+        isExamDoc: false,
       };
     }
+    const isExamDoc =
+      Boolean(target.doc.examTemplate) || target.doc.category === 'أسئلة امتحانات';
     return {
       title: target.doc.title.trim() || 'ملف كلمات',
       text: formatDocumentForShare(target.doc),
       pages: paginateDocument(target.doc),
       allowTextFormats: true,
+      isExamDoc,
     };
   }, [target]);
 
@@ -211,7 +218,10 @@ export function ShareFileModal({
       };
     }
     if (format === 'doc') {
-      const blob = buildWordDocBlob(meta.title, meta.text);
+      const blob =
+        target?.kind === 'document' && target.doc.examTemplate
+          ? buildExamWordDocBlob(target.doc)
+          : buildWordDocBlob(meta.title, meta.text);
       const fileName = sanitizeFileName(meta.title, 'doc');
       const file =
         typeof File === 'function' ? new File([blob], fileName, { type: 'application/msword' }) : null;
@@ -230,7 +240,7 @@ export function ShareFileModal({
         ? new File([blob], fileName, { type: 'text/plain;charset=utf-8' })
         : null;
     return { blob, file, fileName, sizeLabel: formatBytesAr(blob.size), extLabel: 'TXT' };
-  }, [meta, format, pdfBytes]);
+  }, [meta, format, pdfBytes, target]);
 
   const nativeFileSupported = activeArtifact?.file ? canShareFileNatively(activeArtifact.file) : false;
   const nativeTextSupported = canShareTextNatively();
@@ -409,15 +419,24 @@ export function ShareFileModal({
             </div>
           </div>
 
-          {/* Format selector (PDF / Word / TXT) */}
+          {/* Format selector (Exams: PDF / Word only; Others: PDF / Word / TXT) */}
           {meta.allowTextFormats && (
-            <div className="grid grid-cols-3 gap-1.5 rounded-xl bg-[var(--surface-low)] p-1">
+            <div
+              className={`grid gap-1.5 rounded-xl bg-[var(--surface-low)] p-1 ${
+                meta.isExamDoc ? 'grid-cols-2' : 'grid-cols-3'
+              }`}
+            >
               {(
-                [
-                  { id: 'pdf', label: 'ملف PDF' },
-                  { id: 'doc', label: 'ملف Word' },
-                  { id: 'txt', label: 'ملف نصي' },
-                ] as Array<{ id: ExportFormat; label: string }>
+                (meta.isExamDoc
+                  ? [
+                      { id: 'pdf', label: 'ملف PDF' },
+                      { id: 'doc', label: 'ملف Word' },
+                    ]
+                  : [
+                      { id: 'pdf', label: 'ملف PDF' },
+                      { id: 'doc', label: 'ملف Word' },
+                      { id: 'txt', label: 'ملف نصي' },
+                    ]) as Array<{ id: ExportFormat; label: string }>
               ).map((item) => (
                 <button
                   key={item.id}
@@ -563,10 +582,10 @@ export function ShareFileModal({
                 aria-label="خيارات مشاركة أخرى"
               >
                 <span
-                  className={`flex h-12 w-12 items-center justify-center rounded-full text-white shadow-md ring-2 transition-all duration-150 group-hover:scale-110 group-active:scale-95 ${
+                  className={`flex h-12 w-12 items-center justify-center rounded-full shadow-md ring-2 transition-all duration-150 group-hover:scale-110 group-active:scale-95 ${
                     showMoreOptions
-                      ? 'bg-[#3f4a20] ring-[#9e1b32]'
-                      : 'bg-[#9e1b32] ring-[#9e1b32]/25'
+                      ? 'bg-[var(--primary)] text-[var(--on-primary)] ring-[var(--pill-dark)]/40'
+                      : 'bg-[var(--pill-dark)] text-[var(--pill-dark-ink)] ring-[var(--pill-dark)]/20'
                   }`}
                 >
                   <MoreHorizontal className="h-6 w-6" />
@@ -596,17 +615,19 @@ export function ShareFileModal({
                   <span className="text-[11px] font-bold leading-tight">تطبيقات الجهاز</span>
                 </button>
 
-                <button
-                  type="button"
-                  onClick={handleNativeTextShare}
-                  disabled={!nativeTextSupported}
-                  className="flex flex-col items-center justify-center gap-1.5 rounded-xl border border-[var(--outline-variant)] bg-[var(--surface-card)] px-2 py-3 text-center transition-colors hover:border-[var(--primary)] disabled:opacity-50"
-                >
-                  <span className="flex h-9 w-9 items-center justify-center rounded-full bg-[var(--tertiary-container)] text-[var(--on-tertiary-container)]">
-                    <Share2 className="h-4 w-4" />
-                  </span>
-                  <span className="text-[11px] font-bold leading-tight">مشاركة كنص</span>
-                </button>
+                {!meta.isExamDoc && (
+                  <button
+                    type="button"
+                    onClick={handleNativeTextShare}
+                    disabled={!nativeTextSupported}
+                    className="flex flex-col items-center justify-center gap-1.5 rounded-xl border border-[var(--outline-variant)] bg-[var(--surface-card)] px-2 py-3 text-center transition-colors hover:border-[var(--primary)] disabled:opacity-50"
+                  >
+                    <span className="flex h-9 w-9 items-center justify-center rounded-full bg-[var(--tertiary-container)] text-[var(--on-tertiary-container)]">
+                      <Share2 className="h-4 w-4" />
+                    </span>
+                    <span className="text-[11px] font-bold leading-tight">مشاركة كنص</span>
+                  </button>
+                )}
 
                 <a
                   href={mailHref}
@@ -624,7 +645,7 @@ export function ShareFileModal({
                   href={smsHref}
                   className="flex flex-col items-center justify-center gap-1.5 rounded-xl border border-[var(--outline-variant)] bg-[var(--surface-card)] px-2 py-3 text-center transition-colors hover:border-[var(--primary)]"
                 >
-                  <span className="flex h-9 w-9 items-center justify-center rounded-full bg-[#3f4a20]/15 text-[#3f4a20]">
+                  <span className="flex h-9 w-9 items-center justify-center rounded-full bg-[var(--primary)]/12 text-[var(--primary)]">
                     <MessageSquare className="h-4 w-4" />
                   </span>
                   <span className="text-[11px] font-bold leading-tight">رسالة SMS</span>
@@ -654,51 +675,55 @@ export function ShareFileModal({
                   <span className="text-[11px] font-bold leading-tight">منصة X</span>
                 </a>
 
-                <a
-                  href={waHref}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="flex flex-col items-center justify-center gap-1.5 rounded-xl border border-[var(--outline-variant)] bg-[var(--surface-card)] px-2 py-3 text-center transition-colors hover:border-[var(--primary)]"
-                >
-                  <span className="flex h-9 w-9 items-center justify-center rounded-full bg-[#25D366]/15 text-[#128C7E]">
-                    <WhatsAppIcon className="h-4 w-4" />
-                  </span>
-                  <span className="text-[11px] font-bold leading-tight">واتساب نص</span>
-                </a>
+                {!meta.isExamDoc && (
+                  <>
+                    <a
+                      href={waHref}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="flex flex-col items-center justify-center gap-1.5 rounded-xl border border-[var(--outline-variant)] bg-[var(--surface-card)] px-2 py-3 text-center transition-colors hover:border-[var(--primary)]"
+                    >
+                      <span className="flex h-9 w-9 items-center justify-center rounded-full bg-[#25D366]/15 text-[#128C7E]">
+                        <WhatsAppIcon className="h-4 w-4" />
+                      </span>
+                      <span className="text-[11px] font-bold leading-tight">واتساب نص</span>
+                    </a>
 
-                <a
-                  href={tgHref}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="flex flex-col items-center justify-center gap-1.5 rounded-xl border border-[var(--outline-variant)] bg-[var(--surface-card)] px-2 py-3 text-center transition-colors hover:border-[var(--primary)]"
-                >
-                  <span className="flex h-9 w-9 items-center justify-center rounded-full bg-[#229ED9]/15 text-[#229ED9]">
-                    <TelegramIcon className="h-4 w-4" />
-                  </span>
-                  <span className="text-[11px] font-bold leading-tight">تلجرام نص</span>
-                </a>
+                    <a
+                      href={tgHref}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="flex flex-col items-center justify-center gap-1.5 rounded-xl border border-[var(--outline-variant)] bg-[var(--surface-card)] px-2 py-3 text-center transition-colors hover:border-[var(--primary)]"
+                    >
+                      <span className="flex h-9 w-9 items-center justify-center rounded-full bg-[#229ED9]/15 text-[#229ED9]">
+                        <TelegramIcon className="h-4 w-4" />
+                      </span>
+                      <span className="text-[11px] font-bold leading-tight">تلجرام نص</span>
+                    </a>
 
-                <button
-                  type="button"
-                  onClick={handleCopyText}
-                  className="flex flex-col items-center justify-center gap-1.5 rounded-xl border border-[var(--outline-variant)] bg-[var(--surface-card)] px-2 py-3 text-center transition-colors hover:border-[var(--primary)]"
-                >
-                  <span className="flex h-9 w-9 items-center justify-center rounded-full bg-[var(--surface-variant)] text-[var(--primary)]">
-                    {copiedText ? <Check className="h-4 w-4 text-[var(--success)]" /> : <Copy className="h-4 w-4" />}
-                  </span>
-                  <span className="text-[11px] font-bold leading-tight">
-                    {copiedText ? 'تم النسخ' : 'نسخ النص'}
-                  </span>
-                </button>
+                    <button
+                      type="button"
+                      onClick={handleCopyText}
+                      className="flex flex-col items-center justify-center gap-1.5 rounded-xl border border-[var(--outline-variant)] bg-[var(--surface-card)] px-2 py-3 text-center transition-colors hover:border-[var(--primary)]"
+                    >
+                      <span className="flex h-9 w-9 items-center justify-center rounded-full bg-[var(--surface-variant)] text-[var(--primary)]">
+                        {copiedText ? <Check className="h-4 w-4 text-[var(--success)]" /> : <Copy className="h-4 w-4" />}
+                      </span>
+                      <span className="text-[11px] font-bold leading-tight">
+                        {copiedText ? 'تم النسخ' : 'نسخ النص'}
+                      </span>
+                    </button>
+                  </>
+                )}
 
                 <button
                   type="button"
                   onClick={() => void handlePickContact()}
                   className={`flex flex-col items-center justify-center gap-1.5 rounded-xl border bg-[var(--surface-card)] px-2 py-3 text-center transition-colors hover:border-[var(--primary)] ${
-                    contactsGranted ? 'border-[var(--outline-variant)]' : 'border-dashed border-[#9e1b32]/50 opacity-75'
+                    contactsGranted ? 'border-[var(--outline-variant)]' : 'border-dashed border-[var(--accent)]/55 opacity-75'
                   }`}
                 >
-                  <span className="flex h-9 w-9 items-center justify-center rounded-full bg-[#3f4a20]/15 text-[#3f4a20] dark:text-[#c7d996]">
+                  <span className="flex h-9 w-9 items-center justify-center rounded-full bg-[var(--primary)]/12 text-[var(--primary)]">
                     <Users className="h-4 w-4" />
                   </span>
                   <span className="text-[11px] font-bold leading-tight">
@@ -710,10 +735,10 @@ export function ShareFileModal({
                   type="button"
                   onClick={() => void handleNfcShare()}
                   className={`flex flex-col items-center justify-center gap-1.5 rounded-xl border bg-[var(--surface-card)] px-2 py-3 text-center transition-colors hover:border-[var(--primary)] ${
-                    nfcGranted ? 'border-[var(--outline-variant)]' : 'border-dashed border-[#9e1b32]/50 opacity-75'
+                    nfcGranted ? 'border-[var(--outline-variant)]' : 'border-dashed border-[var(--accent)]/55 opacity-75'
                   }`}
                 >
-                  <span className="flex h-9 w-9 items-center justify-center rounded-full bg-[#9e1b32]/12 text-[#9e1b32] dark:text-[#f29aa7]">
+                  <span className="flex h-9 w-9 items-center justify-center rounded-full bg-[var(--tertiary-container)] text-[var(--accent)]">
                     <Nfc className="h-4 w-4" />
                   </span>
                   <span className="text-[11px] font-bold leading-tight">

@@ -1,5 +1,6 @@
 import type { A4ExamPage } from '../types';
 import { toArabicDigits } from '../lib/researchStructure';
+import { AtomEmblem, BottomScienceDivider, MicroscopeEmblem } from './ScienceDecorIcons';
 
 interface ExamPaperSheetProps {
   page: A4ExamPage;
@@ -7,8 +8,135 @@ interface ExamPaperSheetProps {
 }
 
 export function ExamPaperSheet({ page, scale = 1 }: ExamPaperSheetProps) {
-  const { exam, questions, startIndex, isFirstPage, isLastPage, pageNumber, totalPages } = page;
+  const { exam, questions, scienceRows, startIndex, isFirstPage, isLastPage, pageNumber, totalPages } = page;
   const transformStyle = scale !== 1 ? { transform: `scale(${scale})` } : undefined;
+
+  if (exam.layout === 'science_table') {
+    const th = exam.tableHeaders ?? { index: 'ت', question: 'السؤال', answer: 'الإجابة' };
+    const rows = scienceRows ?? exam.tableRows ?? [];
+
+    return (
+      <article
+        dir="rtl"
+        className="a4-sheet a4-sheet-exam !p-5"
+        style={transformStyle}
+      >
+        <div className="flex flex-1 flex-col justify-between rounded-[26px] border-[4px] border-[#0d6b7c] bg-white p-3.5 outline outline-2 outline-offset-[-7px] outline-[#d9a423]">
+          <div className="flex flex-1 flex-col">
+            {/* 3-Column Header matching the primary science exam image */}
+            {isFirstPage && (
+              <header className="mb-2 grid grid-cols-[1fr_1.45fr_1fr] items-center gap-2 px-2 pb-1 text-[#111111]">
+                {/* Right: الإدارة / مدرسة + Atom */}
+                <div className="flex flex-col items-start gap-0.5 text-right text-[13px] font-extrabold leading-snug">
+                  <p>إدارة</p>
+                  <p dir="auto" className="text-[12.5px] font-bold text-[#0b6575]">
+                    {exam.schoolName || 'مدرسة ....................'}
+                  </p>
+                  <div className="pt-0.5 pr-1">
+                    <AtomEmblem className="h-11 w-11" />
+                  </div>
+                </div>
+
+                {/* Center: جمهورية العراق / العنوان / العام / الدور */}
+                <div className="space-y-0.5 text-center font-extrabold leading-snug">
+                  <p className="text-[14px] text-[#111111]">
+                    {exam.ministryName || 'جمهورية العراق'}
+                  </p>
+                  <h1 dir="auto" className="text-[15.5px] text-[#0b6575]">
+                    {exam.examTitle || 'أسئلة امتحانات نصف السنة'}
+                  </h1>
+                  <p className="text-[13px] text-[#111111]">
+                    للعام الدراسي {exam.academicYear || '٢٠٢٦ - ٢٠٢٧'}
+                  </p>
+                  <p className="text-[13px] text-[#111111]">
+                    الدور {exam.round || 'الأول'}
+                  </p>
+                </div>
+
+                {/* Left: الصف / المادة + Microscope */}
+                <div className="flex flex-col items-end gap-0.5 text-left text-[12.5px] font-extrabold leading-snug">
+                  <p>
+                    <span className="text-[#0b6575]">الصف : </span>
+                    <span dir="auto">{exam.grade || '—'}</span>
+                  </p>
+                  <p>
+                    <span className="text-[#0b6575]">المادة : </span>
+                    <span dir="auto">{exam.subject || '—'}</span>
+                  </p>
+                  <div className="pt-0.5 pl-1">
+                    <MicroscopeEmblem className="h-12 w-12" />
+                  </div>
+                </div>
+              </header>
+            )}
+
+            {!isFirstPage && (
+              <div className="mb-2 flex items-center justify-between border-b-2 border-[#0d6b7c] pb-1 text-[12px] font-bold text-[#0b6575]">
+                <span>تابع: {exam.examTitle} ({exam.subject})</span>
+                <span>الصف: {exam.grade}</span>
+              </div>
+            )}
+
+            {/* 3-Column Teal & Gold Q&A Table */}
+            <table className="w-full flex-1 border-collapse overflow-hidden rounded-lg border-2 border-[#0d6b7c] text-[12.5px]">
+              <thead>
+                <tr className="text-white">
+                  <th
+                    className="w-[46px] border border-[#0b6575] px-1.5 py-2 text-center font-extrabold"
+                    style={{ background: 'linear-gradient(180deg, #a7921b 0%, #867715 100%)' }}
+                  >
+                    {th.index}
+                  </th>
+                  <th
+                    className="w-[47%] border border-[#0b6575] px-2.5 py-2 text-center font-extrabold"
+                    style={{ background: 'linear-gradient(180deg, #e0b22e 0%, #c89116 100%)' }}
+                  >
+                    {th.question}
+                  </th>
+                  <th
+                    className="w-[47%] border border-[#0b6575] px-2.5 py-2 text-center font-extrabold"
+                    style={{ background: 'linear-gradient(180deg, #0d7a8b 0%, #095967 100%)' }}
+                  >
+                    {th.answer}
+                  </th>
+                </tr>
+              </thead>
+              <tbody>
+                {rows.map((row, idx) => (
+                  <tr
+                    key={row.id}
+                    className={idx % 2 === 1 ? 'bg-[#f4fafa]' : 'bg-white'}
+                  >
+                    <td className="border border-[#a8c2c7] px-1 py-1 text-center font-bold text-[#0b6575]" style={{ height: '31px' }}>
+                      {toArabicDigits(startIndex + idx + 1)}
+                    </td>
+                    <td dir="auto" className="border border-[#a8c2c7] px-2.5 py-1 text-right align-middle text-[#111111]" style={{ height: '31px' }}>
+                      {row.question}
+                    </td>
+                    <td dir="auto" className="border border-[#a8c2c7] px-2.5 py-1 text-right align-middle text-[#111111]" style={{ height: '31px' }}>
+                      {row.answer}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+
+          {/* Footer + Bottom Science Border */}
+          <footer className="mt-2">
+            <div className="flex items-center justify-between px-2 text-[11.5px] font-bold text-[#0b6575]">
+              <span>{isLastPage ? exam.closingText || '' : 'يتبع في الصفحة التالية'}</span>
+              <span className="text-[#111111]">{isLastPage ? exam.teacherName || '' : ''}</span>
+              <span className="font-mono-nums text-[#867715]">
+                {toArabicDigits(pageNumber)}/{toArabicDigits(totalPages)}
+              </span>
+            </div>
+            <BottomScienceDivider />
+          </footer>
+        </div>
+      </article>
+    );
+  }
 
   return (
     <article
