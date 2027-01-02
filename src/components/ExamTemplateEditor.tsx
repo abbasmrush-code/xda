@@ -28,7 +28,7 @@ import {
   paginateExamPaper,
 } from '../lib/examTemplate';
 import { toArabicDigits } from '../lib/researchStructure';
-import { buildExamWordDocBlob } from '../lib/pdfExport';
+import { buildExamWordDocxBlob } from '../lib/docxExport';
 import { sanitizeFileName, schedulePrintAfterPaint, triggerDownload } from '../lib/shareFile';
 import { ScienceTableExamEditor } from './ScienceTableExamEditor';
 
@@ -213,14 +213,14 @@ function StandardExamTemplateEditor({
           </button>
           <button
             type="button"
-            onClick={() => {
-              const blob = buildExamWordDocBlob(doc);
-              triggerDownload(blob, sanitizeFileName(doc.title || 'أسئلة امتحان', 'doc'));
+            onClick={async () => {
+              const blob = await buildExamWordDocxBlob(doc);
+              triggerDownload(blob, sanitizeFileName(doc.title || 'أسئلة امتحان', 'docx'));
             }}
             className="inline-flex min-h-[38px] items-center gap-1.5 rounded-xl border border-[var(--outline-variant)] bg-[var(--surface-card)] px-3 text-xs font-bold whitespace-nowrap hover:bg-[var(--surface-low)]"
           >
             <FileText className="h-4 w-4 text-[#1d5fa7]" />
-            <span>Word</span>
+            <span>Word (.docx)</span>
           </button>
           <button
             type="button"

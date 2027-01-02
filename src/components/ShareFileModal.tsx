@@ -1,15 +1,9 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowRight,
-  Check,
-  Copy,
   Download,
-  ExternalLink,
   FileText,
-  Globe,
   Loader2,
-  Mail,
-  MessageSquare,
   MoreHorizontal,
   Nfc,
   Printer,
@@ -17,7 +11,6 @@ import {
   ShieldCheck,
   Smartphone,
   Users,
-  X,
 } from 'lucide-react';
 import type { A4Page, ShareTarget } from '../types';
 import {
@@ -29,27 +22,28 @@ import {
 } from '../lib/permissions';
 import { paginateDocument, paginateResearch } from '../lib/a4Pagination';
 import {
-  buildExamWordDocBlob,
-  buildPlainTextBlob,
-  buildWordDocBlob,
   formatBytesAr,
   renderSheetsContainerToPdfBytes,
 } from '../lib/pdfExport';
 import {
+  buildExamWordDocxBlob,
+  buildResearchDocxBlob,
+  buildWordDocxBlob,
+  DOCX_MIME,
+} from '../lib/docxExport';
+import {
   canShareFileNatively,
-  canShareTextNatively,
   formatDocumentForShare,
   formatResearchForShare,
   printPdfBytes,
   sanitizeFileName,
   shareNativeFile,
-  shareNativeText,
   triggerDownload,
 } from '../lib/shareFile';
 import { toArabicDigits } from '../lib/researchStructure';
 import { A4SheetRenderer } from './A4SheetRenderer';
 
-type ExportFormat = 'pdf' | 'doc' | 'txt';
+type ExportFormat = 'docx' | 'pdf';
 
 interface ShareFileModalProps {
   target: ShareTarget | null;
@@ -87,14 +81,20 @@ export function ShareFileModal({
   onPrintPages,
   onNotify,
 }: ShareFileModalProps) {
-  const [format, setFormat] = useState<ExportFormat>('pdf');
+  const [format, setFormat] = useState<ExportFormat>('docx');
   const [pdfBytes, setPdfBytes] = useState<Uint8Array | null>(null);
   const [pdfLoading, setPdfLoading] = useState(false);
   const [pdfError, setPdfError] = useState<string | null>(null);
+  const [docxBlob, setDocxBlob] = useState<Blob | null>(null);
+  const [docxLoading, setDocxLoading] = useState(false);
+  const [docxError, setDocxError] = useState<string | null>(null);
   const [nativeBlockedNote, setNativeBlockedNote] = useState<string | null>(null);
   const [permissionBlockedMsg, setPermissionBlockedMsg] = useState<string | null>(null);
-  const [pickedContact, setPickedContact] = useState<{ name: string; tel?: string; email?: string } | null>(null);
-  const [copiedText, setCopiedText] = useState(false);
+  const [pickedContact, setPickedContact] = useState<{
+    name: string;
+    tel?: string;
+    email?: string;
+  } | null>(null);
   const [showMoreOptions, setShowMoreOptions] = useState(false);
 
   const stageRef = useRef<HTMLDivElement | null>(null);
@@ -106,8 +106,7 @@ export function ShareFileModal({
         title: target.title.trim() || 'ملف PDF',
         text: '',
         pages: [] as A4Page[],
-        allowTextFormats: false,
-        isExamDoc: false,
+        allowDocxExport: false,
       };
     }
     if (target.kind === 'pages') {
@@ -115,8 +114,7 @@ export function ShareFileModal({
         title: target.title.trim() || 'تصميم PDF',
         text: target.text,
         pages: target.pages,
-        allowTextFormats: true,
-        isExamDoc: false,
+        allowDocxExport: true,
       };
     }
     if (target.kind === 'research') {
@@ -124,51 +122,92 @@ export function ShareFileModal({
         title: target.paper.title.trim() || 'بحث جامعي',
         text: formatResearchForShare(target.paper),
         pages: paginateResearch(target.paper),
-        allowTextFormats: true,
-        isExamDoc: false,
+        allowDocxExport: true,
       };
     }
-    const isExamDoc =
-      Boolean(target.doc.examTemplate) || target.doc.category === 'أسئلة امتحانات';
     return {
       title: target.doc.title.trim() || 'ملف كلمات',
       text: formatDocumentForShare(target.doc),
       pages: paginateDocument(target.doc),
-      allowTextFormats: true,
-      isExamDoc,
+      allowDocxExport: true,
     };
   }, [target]);
 
   // Reset modal state when target changes
   useEffect(() => {
-    setFormat('pdf');
     setPdfError(null);
+    setDocxError(null);
     setNativeBlockedNote(null);
     setPermissionBlockedMsg(null);
     setPickedContact(null);
-    setCopiedText(false);
     setShowMoreOptions(false);
     if (!target) {
+      setFormat('docx');
       setPdfBytes(null);
       setPdfLoading(false);
+      setDocxBlob(null);
+      setDocxLoading(false);
       return;
     }
     if (target.kind === 'pdf') {
+      setFormat('pdf');
       setPdfBytes(target.bytes);
       setPdfLoading(false);
+      setDocxBlob(null);
+      setDocxLoading(false);
     } else {
+      setFormat('pdf');
       setPdfBytes(null);
       setPdfLoading(true);
+      setDocxBlob(null);
+      setDocxLoading(true);
     }
   }, [target]);
 
-  // Pre-build the real PDF file in the background so `navigator.share({ files })`
+  // Pre-build the real editable Word (.docx) attachment in memory so share taps stay instantaneous.
+  useEffect(() => {
+    if (!target || target.kind === 'pdf' || !meta) return;
+    let cancelled = false;
+
+    const generateDocx = async () => {
+      try {
+        let blob: Blob;
+        if (target.kind === 'document' && target.doc.examTemplate) {
+          blob = await buildExamWordDocxBlob(target.doc);
+        } else if (target.kind === 'research') {
+          blob = await buildResearchDocxBlob(target.paper, meta.text);
+        } else {
+          blob = await buildWordDocxBlob(meta.title, meta.text);
+        }
+        if (!cancelled) {
+          setDocxBlob(blob);
+          setDocxLoading(false);
+        }
+      } catch (err) {
+        if (!cancelled) {
+          setDocxError(
+            err instanceof Error
+              ? err.message
+              : 'تعذّر تجهيز ملف وورد (.docx) — يمكنك استخدام خيار PDF.'
+          );
+          setDocxLoading(false);
+        }
+      }
+    };
+
+    void generateDocx();
+    return () => {
+      cancelled = true;
+    };
+  }, [target, meta]);
+
+  // Pre-build the real print-ready PDF file in the background so `navigator.share({ files })`
   // executes immediately inside the user's tap gesture without async timeout.
   useEffect(() => {
     if (!target || target.kind === 'pdf' || !meta) return;
     let cancelled = false;
 
-    const generate = async () => {
+    const generatePdf = async () => {
       try {
         await new Promise<void>((resolve) =>
           requestAnimationFrame(() => requestAnimationFrame(() => resolve()))
@@ -185,20 +224,20 @@ export function ShareFileModal({
           setPdfError(
             err instanceof Error
               ? err.message
-              : 'تعذّر تجهيز ملف PDF تلقائياً — يمكنك تنزيل ملف Word أو النص.'
+              : 'تعذّر تجهيز ملف PDF تلقائياً — يمكنك مشاركة ملف وورد (.docx).'
           );
           setPdfLoading(false);
         }
       }
     };
 
-    void generate();
+    void generatePdf();
     return () => {
       cancelled = true;
     };
   }, [target, meta]);
 
-  // Prepare the active File & Blob in memory synchronously when ready
+  // Active attached file artifact (strictly .docx or .pdf — NEVER plain text)
   const activeArtifact = useMemo(() => {
     if (!meta) return null;
     if (format === 'pdf') {
@@ -208,7 +247,9 @@ export function ShareFileModal({
       const blob = new Blob([safeBytes], { type: 'application/pdf' });
       const fileName = sanitizeFileName(meta.title, 'pdf');
       const file =
-        typeof File === 'function' ? new File([blob], fileName, { type: 'application/pdf' }) : null;
+        typeof File === 'function'
+          ? new File([blob], fileName, { type: 'application/pdf' })
+          : null;
       return {
         blob,
         file,
@@ -217,73 +258,59 @@ export function ShareFileModal({
         extLabel: 'PDF',
       };
     }
-    if (format === 'doc') {
-      const blob =
-        target?.kind === 'document' && target.doc.examTemplate
-          ? buildExamWordDocBlob(target.doc)
-          : buildWordDocBlob(meta.title, meta.text);
-      const fileName = sanitizeFileName(meta.title, 'doc');
-      const file =
-        typeof File === 'function' ? new File([blob], fileName, { type: 'application/msword' }) : null;
-      return {
-        blob,
-        file,
-        fileName,
-        sizeLabel: formatBytesAr(blob.size),
-        extLabel: 'Word (.doc)',
-      };
-    }
-    const blob = buildPlainTextBlob(meta.text);
-    const fileName = sanitizeFileName(meta.title, 'txt');
+
+    if (!docxBlob) return null;
+    const fileName = sanitizeFileName(meta.title, 'docx');
     const file =
       typeof File === 'function'
-        ? new File([blob], fileName, { type: 'text/plain;charset=utf-8' })
+        ? new File([docxBlob], fileName, { type: DOCX_MIME })
         : null;
-    return { blob, file, fileName, sizeLabel: formatBytesAr(blob.size), extLabel: 'TXT' };
-  }, [meta, format, pdfBytes, target]);
+    return {
+      blob: docxBlob,
+      file,
+      fileName,
+      sizeLabel: formatBytesAr(docxBlob.size),
+      extLabel: 'Word (.docx)',
+    };
+  }, [meta, format, pdfBytes, docxBlob]);
 
-  const nativeFileSupported = activeArtifact?.file ? canShareFileNatively(activeArtifact.file) : false;
-  const nativeTextSupported = canShareTextNatively();
+  const nativeFileSupported = activeArtifact?.file
+    ? canShareFileNatively(activeArtifact.file)
+    : false;
 
   if (!target || !meta) return null;
 
-  const isPreparingPdf = format === 'pdf' && pdfLoading;
+  const isPreparing =
+    (format === 'pdf' && pdfLoading) || (format === 'docx' && docxLoading);
+  const activeError = format === 'pdf' ? pdfError : docxError;
 
-  const handleNativeShare = async () => {
-    if (!activeArtifact?.file) return;
+  const shareAsAttachedFile = async (destinationLabel?: string) => {
+    if (isPreparing || !activeArtifact?.file || !activeArtifact.blob) return;
     setNativeBlockedNote(null);
-    const outcome = await shareNativeFile(activeArtifact.file, meta.title);
-    if (outcome === 'shared') {
-      onNotify(`تمت مشاركة ملف ${activeArtifact.extLabel} بنجاح.`);
-      onClose();
-      return;
+
+    if (nativeFileSupported) {
+      const outcome = await shareNativeFile(activeArtifact.file, meta.title);
+      if (outcome === 'shared') {
+        onNotify(`تمت مشاركة الملف المرفق (${activeArtifact.extLabel}) بنجاح.`);
+        onClose();
+        return;
+      }
+      if (outcome === 'cancelled') return;
     }
-    if (outcome === 'cancelled') return;
+
+    // Never fall back to plain text sharing — download the real attached file instead
+    triggerDownload(activeArtifact.blob, activeArtifact.fileName);
+    const appText = destinationLabel ? ` لإرفاقه في ${destinationLabel}` : '';
     setNativeBlockedNote(
-      'المتصفح الحالي أو نافذة العرض لا تسمح بإرسال الملف مباشرة — استخدم «تنزيل الملف» أو خيارات «أخرى».'
+      `لا يسمح المتصفح بإرفاق الملف تلقائياً، لذا تم تنزيل الملف المرفق (${activeArtifact.fileName})${appText} مباشرةً كملف وليس كنص.`
     );
-    setShowMoreOptions(true);
-  };
-
-  const handleNativeTextShare = async () => {
-    setNativeBlockedNote(null);
-    const outcome = await shareNativeText({
-      title: meta.title,
-      text: meta.text ? `${meta.title}\n\n${meta.text.slice(0, 2000)}` : meta.title,
-    });
-    if (outcome === 'shared') {
-      onNotify('تمت مشاركة النص عبر تطبيقات الجهاز.');
-      onClose();
-      return;
-    }
-    if (outcome === 'cancelled') return;
-    setNativeBlockedNote('المتصفح لا يدعم مشاركة النص مباشرة عبر النظام — يمكنك استخدام النسخ أو الروابط المباشرة.');
+    onNotify(`تم تنزيل الملف المرفق ${activeArtifact.fileName}.`);
   };
 
   const handleDownload = () => {
     if (!activeArtifact) return;
     triggerDownload(activeArtifact.blob, activeArtifact.fileName);
-    onNotify(`تم تنزيل ${activeArtifact.fileName} — جاهز للإرسال والمشاركة.`);
+    onNotify(`تم تنزيل ${activeArtifact.fileName} — جاهز للإرفاق والمشاركة.`);
   };
 
   const handlePrint = () => {
@@ -297,27 +324,19 @@ export function ShareFileModal({
     onPrintPages(meta.pages);
   };
 
-  const handleCopyText = async () => {
-    const content = meta.text.trim() || meta.title;
-    try {
-      await navigator.clipboard.writeText(content);
-      setCopiedText(true);
-      onNotify('تم نسخ المحتوى للحافظة.');
-      window.setTimeout(() => setCopiedText(false), 2000);
-    } catch {
-      onNotify('تعذّر نسخ النص.');
-    }
-  };
-
   const handlePickContact = async () => {
     setNativeBlockedNote(null);
     setPermissionBlockedMsg(null);
     if (!contactsGranted) {
-      setPermissionBlockedMsg('تم رفض إذن جهات الاتصال — لا يمكن اختيار مستلم من جهات اتصالك حتى تقوم بتفعيل الإذن.');
+      setPermissionBlockedMsg(
+        'تم رفض إذن جهات الاتصال — لا يمكن اختيار مستلم من جهات اتصالك حتى تقوم بتفعيل الإذن.'
+      );
       return;
     }
     if (!isContactPickerSupported()) {
-      setNativeBlockedNote('متصفحك الحالي لا يدعم منتقي جهات الاتصال مباشرة — يمكنك استخدام واتساب أو تلجرام أو البريد.');
+      setNativeBlockedNote(
+        'متصفحك الحالي لا يدعم منتقي جهات الاتصال مباشرة — يمكنك استخدام زر واتساب أو تلجرام أو تطبيقات الجهاز لإرفاق الملف.'
+      );
       return;
     }
     try {
@@ -327,7 +346,8 @@ export function ShareFileModal({
       onNotify(`تم اختيار جهة الاتصال: ${contact.name || contact.tel || contact.email}`);
     } catch (err) {
       if (isPermissionDeniedError(err)) {
-        const msg = 'تم رفض إذن الوصول إلى جهات الاتصال — اسمح بالوصول من إعدادات الجهاز أو المتصفح لاختيار مستلم.';
+        const msg =
+          'تم رفض إذن الوصول إلى جهات الاتصال — اسمح بالوصول من إعدادات الجهاز أو المتصفح لاختيار مستلم.';
         setPermissionBlockedMsg(msg);
         onNotify(msg);
       } else {
@@ -340,44 +360,26 @@ export function ShareFileModal({
     setNativeBlockedNote(null);
     setPermissionBlockedMsg(null);
     if (!nfcGranted) {
-      setPermissionBlockedMsg('تم رفض إذن NFC — لا يمكن استخدام المشاركة عبر NFC حتى تقوم بتفعيل الإذن.');
+      setPermissionBlockedMsg(
+        'تم رفض إذن NFC — لا يمكن استخدام المشاركة عبر NFC حتى تقوم بتفعيل الإذن.'
+      );
       return;
     }
     if (!isWebNfcSupported()) {
-      setNativeBlockedNote('جهازك أو متصفحك الحالي لا يدعم تقنية Web NFC — استخدم المشاركة المباشرة أو التنزيل.');
+      setNativeBlockedNote(
+        'جهازك أو متصفحك الحالي لا يدعم تقنية Web NFC — استخدم المشاركة كملف مرفق أو التنزيل.'
+      );
       return;
     }
     try {
-      onNotify('قرّب الهاتف من شريحة NFC لإرسال بيانات المستند...');
-      await writeNfcShareTag(meta.title, meta.text);
-      onNotify('تمت كتابة بيانات المستند عبر NFC بنجاح.');
+      onNotify('قرّب الهاتف من شريحة NFC لإرسال بيانات الملف...');
+      await writeNfcShareTag(meta.title, activeArtifact?.fileName ?? meta.title);
+      onNotify('تمت مشاركة مرجع الملف عبر NFC بنجاح.');
     } catch {
-      setNativeBlockedNote('تعذّرت المشاركة عبر NFC — تأكد من تفعيل NFC في إعدادات جهازك والمحاولة مرة أخرى.');
+      setNativeBlockedNote(
+        'تعذّرت المشاركة عبر NFC — تأكد من تفعيل NFC في إعدادات جهازك والمحاولة مرة أخرى.'
+      );
     }
-  };
-
-  const quickMessage = encodeURIComponent(
-    meta.text ? `${meta.title}\n\n${meta.text.slice(0, 1200)}` : meta.title
-  );
-  const waHref = `https://wa.me/?text=${quickMessage}`;
-  const tgHref = `https://t.me/share/url?url=${encodeURIComponent(' ')}&text=${quickMessage}`;
-  const mailHref = `mailto:?subject=${encodeURIComponent(meta.title)}&body=${quickMessage}`;
-  const smsHref = `sms:?body=${quickMessage}`;
-  const xHref = `https://twitter.com/intent/tweet?text=${encodeURIComponent(meta.title)}`;
-  const fbHref = `https://www.facebook.com/sharer/sharer.php?u=${encodeURIComponent(
-    typeof window !== 'undefined' ? window.location.href : 'https://kalimat.app'
-  )}&quote=${encodeURIComponent(meta.title)}`;
-
-  const handleCircleAppClick = (
-    e: React.MouseEvent<HTMLAnchorElement>,
-    appName: string
-  ) => {
-    if (nativeFileSupported && activeArtifact?.file && !isPreparingPdf) {
-      e.preventDefault();
-      void handleNativeShare();
-      return;
-    }
-    onNotify(`تم فتح ${appName} — يمكنك إرسال الرسالة أو إرفاق الملف المنزّل.`);
   };
 
   return (
@@ -391,26 +393,26 @@ export function ShareFileModal({
           if (e.target === e.currentTarget) onClose();
         }}
       >
-        <div className="max-h-[90vh] w-full max-w-md space-y-4 overflow-y-auto rounded-t-3xl border border-[var(--outline-variant)] bg-[var(--surface-card)] p-5 text-[var(--on-surface)] shadow-2xl sm:rounded-2xl">
+        <div className="klt-fade-up max-h-[90vh] w-full max-w-md space-y-4 overflow-y-auto rounded-t-[32px] bg-[var(--surface-card)] p-5 text-[var(--on-surface)] shadow-2xl sm:rounded-[28px]">
           {/* Header */}
           <div className="flex items-center justify-between gap-2">
             <div className="flex min-w-0 items-center gap-2.5">
               <button
                 type="button"
                 onClick={onClose}
-                className="inline-flex min-h-[38px] shrink-0 items-center gap-1 rounded-xl bg-[var(--surface-low)] px-2.5 text-xs font-extrabold text-[var(--on-surface)] transition-colors hover:bg-[var(--surface-container)]"
+                className="klt-btn-secondary klt-press inline-flex min-h-[38px] shrink-0 items-center gap-1 px-3 text-xs font-extrabold text-[var(--on-surface)]"
                 aria-label="رجوع"
                 title="رجوع"
               >
-                <ArrowRight className="h-4 w-4" />
+                <ArrowRight className="h-4 w-4" strokeWidth={1.9} />
                 <span>رجوع</span>
               </button>
-              <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-[var(--surface-variant)] text-[var(--primary)]">
-                <Share2 className="h-5 w-5" />
+              <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-[16px] bg-[#E2F0EA] text-[#0B6B5B]">
+                <Share2 className="h-5 w-5" strokeWidth={1.9} />
               </span>
               <div className="min-w-0">
-                <h2 id="share-modal-title" className="text-base font-extrabold">
-                  مشاركة الملف
+                <h2 id="share-modal-title" className="text-base font-black">
+                  مشاركة كملف مرفق
                 </h2>
                 <p className="truncate text-xs text-[var(--on-surface-variant)]">
                   {meta.title}
@@ -419,68 +421,93 @@ export function ShareFileModal({
             </div>
           </div>
 
-          {/* Format selector (Exams: PDF / Word only; Others: PDF / Word / TXT) */}
-          {meta.allowTextFormats && (
-            <div
-              className={`grid gap-1.5 rounded-xl bg-[var(--surface-low)] p-1 ${
-                meta.isExamDoc ? 'grid-cols-2' : 'grid-cols-3'
-              }`}
-            >
-              {(
-                (meta.isExamDoc
-                  ? [
-                      { id: 'pdf', label: 'ملف PDF' },
-                      { id: 'doc', label: 'ملف Word' },
-                    ]
-                  : [
-                      { id: 'pdf', label: 'ملف PDF' },
-                      { id: 'doc', label: 'ملف Word' },
-                      { id: 'txt', label: 'ملف نصي' },
-                    ]) as Array<{ id: ExportFormat; label: string }>
-              ).map((item) => (
-                <button
-                  key={item.id}
-                  type="button"
-                  onClick={() => {
-                    setFormat(item.id);
-                    setNativeBlockedNote(null);
-                  }}
-                  className={`min-h-[38px] rounded-lg text-xs font-bold transition-colors ${
-                    format === item.id
-                      ? 'bg-[var(--surface-card)] text-[var(--primary)] shadow-sm'
-                      : 'text-[var(--on-surface-variant)] hover:text-[var(--on-surface)]'
+          {/* Two clear attachment format options: Word (.docx) and PDF (.pdf) */}
+          {meta.allowDocxExport && (
+            <div className="grid grid-cols-2 gap-2 rounded-full bg-[var(--surface-low)] p-1.5">
+              <button
+                type="button"
+                onClick={() => {
+                  setFormat('docx');
+                  setNativeBlockedNote(null);
+                }}
+                className={`klt-press flex min-h-[54px] flex-col items-center justify-center gap-0.5 rounded-full px-2 py-2 text-center transition-all ${
+                  format === 'docx'
+                    ? 'bg-[#10201C] text-white shadow-sm'
+                    : 'text-[var(--on-surface)] hover:bg-[var(--surface-card)]/70'
+                }`}
+              >
+                <span className="text-xs font-extrabold">ملف وورد (.docx)</span>
+                <span
+                  className={`text-[10px] font-medium ${
+                    format === 'docx'
+                      ? 'text-white/80'
+                      : 'text-[var(--on-surface-variant)]'
                   }`}
                 >
-                  {item.label}
-                </button>
-              ))}
+                  قابل للتعديل في تطبيقات النصوص
+                </span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => {
+                  setFormat('pdf');
+                  setNativeBlockedNote(null);
+                }}
+                className={`klt-press flex min-h-[54px] flex-col items-center justify-center gap-0.5 rounded-full px-2 py-2 text-center transition-all ${
+                  format === 'pdf'
+                    ? 'bg-[#10201C] text-white shadow-sm'
+                    : 'text-[var(--on-surface)] hover:bg-[var(--surface-card)]/70'
+                }`}
+              >
+                <span className="text-xs font-extrabold">ملف PDF (.pdf)</span>
+                <span
+                  className={`text-[10px] font-medium ${
+                    format === 'pdf'
+                      ? 'text-white/80'
+                      : 'text-[var(--on-surface-variant)]'
+                  }`}
+                >
+                  جاهز للعرض والطباعة
+                </span>
+              </button>
             </div>
           )}
 
-          {/* Ready file status card */}
-          <div className="flex items-center justify-between gap-3 rounded-xl border border-[var(--outline-variant)] bg-[var(--surface-low)] px-3.5 py-2.5">
-            <div className="flex min-w-0 items-center gap-2.5">
-              <FileText className="h-5 w-5 shrink-0 text-[var(--primary)]" />
+          {/* Ready attached file status card */}
+          <div className="flex items-center justify-between gap-3 rounded-[22px] bg-[var(--surface-low)] px-3.5 py-3">
+            <div className="flex min-w-0 items-center gap-3">
+              <span
+                className={`flex h-11 w-11 shrink-0 items-center justify-center rounded-[16px] ${
+                  format === 'docx'
+                    ? 'bg-[#E3EDF8] text-[#2B6CB0]'
+                    : 'bg-[#E2F0EA] text-[#0B6B5B]'
+                }`}
+              >
+                <FileText className="h-5 w-5" strokeWidth={1.9} />
+              </span>
               <div className="min-w-0">
                 <p className="truncate text-xs font-bold">
                   {activeArtifact?.fileName ?? sanitizeFileName(meta.title, format)}
                 </p>
                 <p className="text-[11px] text-[var(--on-surface-variant)]">
-                  {isPreparingPdf
-                    ? 'جاري تجهيز ملف PDF المطابق للطباعة...'
-                    : format === 'pdf' && pdfError
-                      ? pdfError
+                  {isPreparing
+                    ? format === 'pdf'
+                      ? 'جاري تجهيز ملف PDF المطابق للتنسيق...'
+                      : 'جاري تجهيز ملف وورد (.docx) القابل للتعديل...'
+                    : activeError
+                      ? activeError
                       : activeArtifact
                         ? `${activeArtifact.extLabel}${
                             meta.pages.length > 0 && format === 'pdf'
                               ? ` · ${toArabicDigits(meta.pages.length)} صفحات A4`
                               : ''
-                          } · ${activeArtifact.sizeLabel}`
+                          } · ${activeArtifact.sizeLabel} · مرفق جاهز`
                         : 'جاهز'}
                 </p>
               </div>
             </div>
-            {isPreparingPdf && (
+            {isPreparing && (
               <Loader2 className="h-4 w-4 shrink-0 animate-spin text-[var(--primary)]" />
             )}
           </div>
@@ -513,65 +540,48 @@ export function ShareFileModal({
               <p className="text-xs font-bold">
                 المستلم: {pickedContact.name || 'جهة اتصال'}
               </p>
-              <div className="flex flex-wrap gap-2">
-                {pickedContact.tel && (
-                  <a
-                    href={`https://wa.me/${pickedContact.tel.replace(/[^\d]/g, '')}?text=${encodeURIComponent(
-                      meta.text ? `${meta.title}\n\n${meta.text.slice(0, 1200)}` : meta.title
-                    )}`}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    className="rounded-lg bg-[#25D366] px-3 py-1.5 text-[11px] font-bold text-white"
-                  >
-                    إرسال واتساب ({pickedContact.tel})
-                  </a>
-                )}
-                {pickedContact.email && (
-                  <a
-                    href={`mailto:${encodeURIComponent(pickedContact.email)}?subject=${encodeURIComponent(
-                      meta.title
-                    )}&body=${encodeURIComponent(meta.text.slice(0, 1200))}`}
-                    className="rounded-lg bg-[var(--primary)] px-3 py-1.5 text-[11px] font-bold text-white"
-                  >
-                    إرسال بريد ({pickedContact.email})
-                  </a>
-                )}
-              </div>
+              <button
+                type="button"
+                disabled={!activeArtifact?.file || isPreparing}
+                onClick={() => void shareAsAttachedFile(pickedContact.name || 'جهة الاتصال')}
+                className="inline-flex items-center gap-1.5 rounded-lg bg-[var(--primary)] px-3 py-1.5 text-[11px] font-bold text-[var(--on-primary)] disabled:opacity-50"
+              >
+                <Share2 className="h-3.5 w-3.5" />
+                <span>إرفاق وإرسال ملف {activeArtifact?.extLabel ?? ''}</span>
+              </button>
             </div>
           )}
 
-          {/* Circular Share Destinations in ONE horizontal row: WhatsApp · Telegram · More */}
+          {/* Circular File-Attachment Share Destinations: WhatsApp · Telegram · More */}
           <div className="py-1">
             <div className="flex items-start justify-center gap-7 sm:gap-9">
-              {/* WhatsApp Circle */}
-              <a
-                href={waHref}
-                target="_blank"
-                rel="noopener noreferrer"
-                onClick={(e) => handleCircleAppClick(e, 'واتساب')}
-                className="group flex flex-col items-center gap-2 focus:outline-none"
-                aria-label="مشاركة عبر واتساب"
+              {/* WhatsApp Circle — strictly attached file */}
+              <button
+                type="button"
+                disabled={!activeArtifact?.file || isPreparing}
+                onClick={() => void shareAsAttachedFile('واتساب')}
+                className="group flex flex-col items-center gap-2 focus:outline-none disabled:opacity-50"
+                aria-label="إرفاق الملف عبر واتساب"
               >
                 <span className="flex h-12 w-12 items-center justify-center rounded-full bg-[#25D366] text-white shadow-md ring-2 ring-[#25D366]/20 transition-transform duration-150 group-hover:scale-110 group-active:scale-95">
                   <WhatsAppIcon className="h-6 w-6" />
                 </span>
                 <span className="text-xs font-bold text-[var(--on-surface)]">واتساب</span>
-              </a>
+              </button>
 
-              {/* Telegram Circle */}
-              <a
-                href={tgHref}
-                target="_blank"
-                rel="noopener noreferrer"
-                onClick={(e) => handleCircleAppClick(e, 'تلجرام')}
-                className="group flex flex-col items-center gap-2 focus:outline-none"
-                aria-label="مشاركة عبر تلجرام"
+              {/* Telegram Circle — strictly attached file */}
+              <button
+                type="button"
+                disabled={!activeArtifact?.file || isPreparing}
+                onClick={() => void shareAsAttachedFile('تلجرام')}
+                className="group flex flex-col items-center gap-2 focus:outline-none disabled:opacity-50"
+                aria-label="إرفاق الملف عبر تلجرام"
               >
                 <span className="flex h-12 w-12 items-center justify-center rounded-full bg-[#229ED9] text-white shadow-md ring-2 ring-[#229ED9]/20 transition-transform duration-150 group-hover:scale-110 group-active:scale-95">
                   <TelegramIcon className="h-6 w-6" />
                 </span>
                 <span className="text-xs font-bold text-[var(--on-surface)]">تلجرام</span>
-              </a>
+              </button>
 
               {/* More Options Circle */}
               <button
@@ -579,7 +589,7 @@ export function ShareFileModal({
                 aria-expanded={showMoreOptions}
                 onClick={() => setShowMoreOptions((prev) => !prev)}
                 className="group flex flex-col items-center gap-2 focus:outline-none"
-                aria-label="خيارات مشاركة أخرى"
+                aria-label="خيارات مشاركة الملف"
               >
                 <span
                   className={`flex h-12 w-12 items-center justify-center rounded-full shadow-md ring-2 transition-all duration-150 group-hover:scale-110 group-active:scale-95 ${
@@ -595,132 +605,33 @@ export function ShareFileModal({
             </div>
           </div>
 
-          {/* Expanded Multi-Option Panel triggered by the "أخرى" circle */}
+          {/* Expanded Multi-Option Panel — file-attachment actions only (no text sharing) */}
           {showMoreOptions && (
             <div className="space-y-3 rounded-2xl border border-[var(--outline-variant)] bg-[var(--surface-low)] p-3.5">
               <p className="text-[11px] font-bold text-[var(--on-surface-variant)]">
-                اختر وجهة أو طريقة المشاركة:
+                خيارات إرفاق ومشاركة الملف ({activeArtifact?.extLabel ?? format.toUpperCase()}):
               </p>
 
               <div className="grid grid-cols-3 gap-2">
                 <button
                   type="button"
-                  disabled={!activeArtifact?.file || isPreparingPdf}
-                  onClick={handleNativeShare}
+                  disabled={!activeArtifact?.file || isPreparing}
+                  onClick={() => void shareAsAttachedFile()}
                   className="flex flex-col items-center justify-center gap-1.5 rounded-xl border border-[var(--outline-variant)] bg-[var(--surface-card)] px-2 py-3 text-center transition-colors hover:border-[var(--primary)] disabled:opacity-50"
                 >
-                  <span className="flex h-9 w-9 items-center justify-center rounded-full bg-[var(--primary)]/10 text-[var(--primary)]">
+                  <span className="flex h-9 w-9 items-center justify-center rounded-full bg-[var(--primary)]/12 text-[var(--primary)]">
                     <Smartphone className="h-4 w-4" />
                   </span>
                   <span className="text-[11px] font-bold leading-tight">تطبيقات الجهاز</span>
                 </button>
 
-                {!meta.isExamDoc && (
-                  <button
-                    type="button"
-                    onClick={handleNativeTextShare}
-                    disabled={!nativeTextSupported}
-                    className="flex flex-col items-center justify-center gap-1.5 rounded-xl border border-[var(--outline-variant)] bg-[var(--surface-card)] px-2 py-3 text-center transition-colors hover:border-[var(--primary)] disabled:opacity-50"
-                  >
-                    <span className="flex h-9 w-9 items-center justify-center rounded-full bg-[var(--tertiary-container)] text-[var(--on-tertiary-container)]">
-                      <Share2 className="h-4 w-4" />
-                    </span>
-                    <span className="text-[11px] font-bold leading-tight">مشاركة كنص</span>
-                  </button>
-                )}
-
-                <a
-                  href={mailHref}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="flex flex-col items-center justify-center gap-1.5 rounded-xl border border-[var(--outline-variant)] bg-[var(--surface-card)] px-2 py-3 text-center transition-colors hover:border-[var(--primary)]"
-                >
-                  <span className="flex h-9 w-9 items-center justify-center rounded-full bg-[#c5221f]/12 text-[#c5221f]">
-                    <Mail className="h-4 w-4" />
-                  </span>
-                  <span className="text-[11px] font-bold leading-tight">البريد</span>
-                </a>
-
-                <a
-                  href={smsHref}
-                  className="flex flex-col items-center justify-center gap-1.5 rounded-xl border border-[var(--outline-variant)] bg-[var(--surface-card)] px-2 py-3 text-center transition-colors hover:border-[var(--primary)]"
-                >
-                  <span className="flex h-9 w-9 items-center justify-center rounded-full bg-[var(--primary)]/12 text-[var(--primary)]">
-                    <MessageSquare className="h-4 w-4" />
-                  </span>
-                  <span className="text-[11px] font-bold leading-tight">رسالة SMS</span>
-                </a>
-
-                <a
-                  href={fbHref}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="flex flex-col items-center justify-center gap-1.5 rounded-xl border border-[var(--outline-variant)] bg-[var(--surface-card)] px-2 py-3 text-center transition-colors hover:border-[var(--primary)]"
-                >
-                  <span className="flex h-9 w-9 items-center justify-center rounded-full bg-[#1877F2]/12 text-[#1877F2]">
-                    <Globe className="h-4 w-4" />
-                  </span>
-                  <span className="text-[11px] font-bold leading-tight">فيسبوك</span>
-                </a>
-
-                <a
-                  href={xHref}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="flex flex-col items-center justify-center gap-1.5 rounded-xl border border-[var(--outline-variant)] bg-[var(--surface-card)] px-2 py-3 text-center transition-colors hover:border-[var(--primary)]"
-                >
-                  <span className="flex h-9 w-9 items-center justify-center rounded-full bg-black/10 text-[var(--on-surface)]">
-                    <ExternalLink className="h-4 w-4" />
-                  </span>
-                  <span className="text-[11px] font-bold leading-tight">منصة X</span>
-                </a>
-
-                {!meta.isExamDoc && (
-                  <>
-                    <a
-                      href={waHref}
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      className="flex flex-col items-center justify-center gap-1.5 rounded-xl border border-[var(--outline-variant)] bg-[var(--surface-card)] px-2 py-3 text-center transition-colors hover:border-[var(--primary)]"
-                    >
-                      <span className="flex h-9 w-9 items-center justify-center rounded-full bg-[#25D366]/15 text-[#128C7E]">
-                        <WhatsAppIcon className="h-4 w-4" />
-                      </span>
-                      <span className="text-[11px] font-bold leading-tight">واتساب نص</span>
-                    </a>
-
-                    <a
-                      href={tgHref}
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      className="flex flex-col items-center justify-center gap-1.5 rounded-xl border border-[var(--outline-variant)] bg-[var(--surface-card)] px-2 py-3 text-center transition-colors hover:border-[var(--primary)]"
-                    >
-                      <span className="flex h-9 w-9 items-center justify-center rounded-full bg-[#229ED9]/15 text-[#229ED9]">
-                        <TelegramIcon className="h-4 w-4" />
-                      </span>
-                      <span className="text-[11px] font-bold leading-tight">تلجرام نص</span>
-                    </a>
-
-                    <button
-                      type="button"
-                      onClick={handleCopyText}
-                      className="flex flex-col items-center justify-center gap-1.5 rounded-xl border border-[var(--outline-variant)] bg-[var(--surface-card)] px-2 py-3 text-center transition-colors hover:border-[var(--primary)]"
-                    >
-                      <span className="flex h-9 w-9 items-center justify-center rounded-full bg-[var(--surface-variant)] text-[var(--primary)]">
-                        {copiedText ? <Check className="h-4 w-4 text-[var(--success)]" /> : <Copy className="h-4 w-4" />}
-                      </span>
-                      <span className="text-[11px] font-bold leading-tight">
-                        {copiedText ? 'تم النسخ' : 'نسخ النص'}
-                      </span>
-                    </button>
-                  </>
-                )}
-
                 <button
                   type="button"
                   onClick={() => void handlePickContact()}
                   className={`flex flex-col items-center justify-center gap-1.5 rounded-xl border bg-[var(--surface-card)] px-2 py-3 text-center transition-colors hover:border-[var(--primary)] ${
-                    contactsGranted ? 'border-[var(--outline-variant)]' : 'border-dashed border-[var(--accent)]/55 opacity-75'
+                    contactsGranted
+                      ? 'border-[var(--outline-variant)]'
+                      : 'border-dashed border-[var(--accent)]/55 opacity-75'
                   }`}
                 >
                   <span className="flex h-9 w-9 items-center justify-center rounded-full bg-[var(--primary)]/12 text-[var(--primary)]">
@@ -735,7 +646,9 @@ export function ShareFileModal({
                   type="button"
                   onClick={() => void handleNfcShare()}
                   className={`flex flex-col items-center justify-center gap-1.5 rounded-xl border bg-[var(--surface-card)] px-2 py-3 text-center transition-colors hover:border-[var(--primary)] ${
-                    nfcGranted ? 'border-[var(--outline-variant)]' : 'border-dashed border-[var(--accent)]/55 opacity-75'
+                    nfcGranted
+                      ? 'border-[var(--outline-variant)]'
+                      : 'border-dashed border-[var(--accent)]/55 opacity-75'
                   }`}
                 >
                   <span className="flex h-9 w-9 items-center justify-center rounded-full bg-[var(--tertiary-container)] text-[var(--accent)]">
@@ -750,23 +663,23 @@ export function ShareFileModal({
           )}
 
           {/* Essential Quick Actions: Download & Print */}
-          <div className="grid grid-cols-2 gap-2 border-t border-[var(--outline-subtle)] pt-3">
+          <div className="grid grid-cols-2 gap-2.5 pt-2">
             <button
               type="button"
-              disabled={!activeArtifact || isPreparingPdf}
+              disabled={!activeArtifact || isPreparing}
               onClick={handleDownload}
-              className="inline-flex min-h-[42px] items-center justify-center gap-1.5 rounded-xl bg-[var(--primary)] px-3 text-xs font-bold text-[var(--on-primary)] transition-colors hover:bg-[var(--primary-hover)] disabled:opacity-55"
+              className="klt-btn-primary klt-press inline-flex min-h-[46px] items-center justify-center gap-1.5 px-3 text-xs font-extrabold disabled:opacity-55"
             >
-              <Download className="h-4 w-4" />
+              <Download className="h-4 w-4" strokeWidth={1.9} />
               <span>تنزيل {activeArtifact?.extLabel ?? 'الملف'}</span>
             </button>
 
             <button
               type="button"
               onClick={handlePrint}
-              className="inline-flex min-h-[42px] items-center justify-center gap-1.5 rounded-xl border border-[var(--outline-variant)] bg-[var(--surface-card)] px-3 text-xs font-bold hover:bg-[var(--surface-low)]"
+              className="klt-btn-secondary klt-press inline-flex min-h-[46px] items-center justify-center gap-1.5 px-3 text-xs font-extrabold"
             >
-              <Printer className="h-4 w-4 text-[var(--primary)]" />
+              <Printer className="h-4 w-4 text-[#0B6B5B]" strokeWidth={1.9} />
               <span>طباعة الآن</span>
             </button>
           </div>

@@ -17,7 +17,7 @@ import {
   formatExamPaperAsText,
   paginateExamPaper,
 } from '../lib/examTemplate';
-import { buildExamWordDocBlob } from '../lib/pdfExport';
+import { buildExamWordDocxBlob } from '../lib/docxExport';
 import { toArabicDigits } from '../lib/researchStructure';
 import { sanitizeFileName, schedulePrintAfterPaint, triggerDownload } from '../lib/shareFile';
 import { AtomEmblem, BottomScienceDivider, MicroscopeEmblem } from './ScienceDecorIcons';
@@ -118,9 +118,9 @@ export function ScienceTableExamEditor({
     });
   };
 
-  const handleExportWord = () => {
-    const blob = buildExamWordDocBlob(doc);
-    triggerDownload(blob, sanitizeFileName(doc.title || 'قالب علوم اسئلة ابتدائية', 'doc'));
+  const handleExportWord = async () => {
+    const blob = await buildExamWordDocxBlob(doc);
+    triggerDownload(blob, sanitizeFileName(doc.title || 'قالب علوم اسئلة ابتدائية', 'docx'));
   };
 
   const handleExportPdf = () => {
@@ -173,11 +173,11 @@ export function ScienceTableExamEditor({
           </button>
           <button
             type="button"
-            onClick={handleExportWord}
+            onClick={() => void handleExportWord()}
             className="inline-flex min-h-[38px] items-center gap-1.5 rounded-xl border border-[#0b6575]/40 bg-[#f0f9fa] px-3 text-xs font-bold whitespace-nowrap text-[#0b6575] hover:bg-[#e1f3f5]"
           >
             <FileText className="h-4 w-4" />
-            <span>Word</span>
+            <span>Word (.docx)</span>
           </button>
           <button
             type="button"

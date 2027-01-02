@@ -181,6 +181,7 @@ export interface AppSettings {
   theme: ThemeMode;
   lastSyncedAt: number | null;
   seeded: boolean;
+  autoSyncEnabled?: boolean;
 }
 
 export interface BackupPayload {

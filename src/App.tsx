@@ -5,7 +5,6 @@ import {
   ArrowUp,
   ArrowUpDown,
   BookOpen,
-  ChevronDown,
   ClipboardList,
   CreditCard,
   Eye,
@@ -16,6 +15,7 @@ import {
   GraduationCap,
   Home,
   Menu,
+  Minus,
   Moon,
   MoreVertical,
   Palette,
@@ -33,6 +33,8 @@ import {
   Sun,
   Trash2,
   Upload,
+  Wifi,
+  WifiOff,
   X,
 } from 'lucide-react';
 import type {
@@ -79,6 +81,16 @@ import {
   subscribeToFirebaseAuth,
   syncAllToFirestore,
 } from './lib/firebase';
+import {
+  clearOfflineSyncQueue,
+  enqueueOfflineOperation,
+  loadCachedAuthProfile,
+  loadOfflineSyncQueue,
+  markQueueFailed,
+  markQueueSyncing,
+  saveCachedAuthProfile,
+  type OfflineQueueItem,
+} from './lib/offlineSyncQueue';
 import {
   createExamDocumentFromTemplate,
   EXAM_TEMPLATES,
@@ -139,10 +151,6 @@ const NAV_ITEMS: Array<{ id: NavTab; label: string; icon: typeof Home }> = [
   { id: 'settings', label: 'الإعدادات', icon: Settings },
 ];
 
-const HEADER_MOBILE_NAV_ITEMS = NAV_ITEMS.filter(
-  (item) => item.id === 'home' || item.id === 'files',
-);
-
 function formatDateAr(timestamp: number): string {
   return new Date(timestamp).toLocaleDateString('ar-EG', {
     year: 'numeric',
@@ -169,9 +177,26 @@ export default function App() {
   const [updateCheckResult, setUpdateCheckResult] = useState<AppUpdateCheckResult | null>(null);
   const [updateModalOpen, setUpdateModalOpen] = useState(false);
   const [sideMenuOpen, setSideMenuOpen] = useState(false);
-  const [authReady, setAuthReady] = useState(false);
-  const [googleUser, setGoogleUser] = useState<GoogleAccountProfile | null>(null);
+  const [authReady, setAuthReady] = useState(() => {
+    if (typeof navigator !== 'undefined' && !navigator.onLine && loadCachedAuthProfile()) {
+      return true;
+    }
+    return false;
+  });
+  const [googleUser, setGoogleUser] = useState<GoogleAccountProfile | null>(() =>
+    loadCachedAuthProfile()
+  );
+  const [syncQueue, setSyncQueue] = useState<OfflineQueueItem[]>(() => loadOfflineSyncQueue());
   const [authError, setAuthError] = useState<string | null>(null);
+  const autoSyncEnabled = settings.autoSyncEnabled !== false;
+  const documentsRef = useRef<StudyDocument[]>(documents);
+  const researchesRef = useRef<ResearchPaper[]>(researches);
+  const googleUserRef = useRef<GoogleAccountProfile | null>(googleUser);
+  const isOnlineRef = useRef<boolean>(isOnline);
+  const autoSyncEnabledRef = useRef<boolean>(autoSyncEnabled);
+  const isSyncingRef = useRef<boolean>(isSyncing);
+  const autoSyncRunningRef = useRef<boolean>(false);
+  const autoSyncTimerRef = useRef<number | null>(null);
   const [confirmAction, setConfirmAction] = useState<{
     title: string;
     message: string;
@@ -209,6 +234,9 @@ export default function App() {
     idDocs: false,
   });
 
+  // Collapsible floating horizontal navigation dock state (closed -> downward arrow, open -> minus button)
+  const [horizontalNavOpen, setHorizontalNavOpen] = useState(false);
+
   // Active PDF tool modal, scanner modal & OS-launched PDF file
   const [pdfToolOpen, setPdfToolOpen] = useState<'view' | 'design' | 'edit' | null>(null);
   const [scannerOpen, setScannerOpen] = useState(false);
@@ -224,6 +252,29 @@ export default function App() {
   const cameraGranted = isPermissionGranted(permissionsState, 'camera');
   const contactsGranted = isPermissionGranted(permissionsState, 'contacts');
   const nfcGranted = isPermissionGranted(permissionsState, 'nfc');
+  const accountsGrantedRef = useRef<boolean>(accountsGranted);
+
+  useEffect(() => {
+    documentsRef.current = documents;
+  }, [documents]);
+  useEffect(() => {
+    researchesRef.current = researches;
+  }, [researches]);
+  useEffect(() => {
+    googleUserRef.current = googleUser;
+  }, [googleUser]);
+  useEffect(() => {
+    isOnlineRef.current = isOnline;
+  }, [isOnline]);
+  useEffect(() => {
+    autoSyncEnabledRef.current = autoSyncEnabled;
+  }, [autoSyncEnabled]);
+  useEffect(() => {
+    accountsGrantedRef.current = accountsGranted;
+  }, [accountsGranted]);
+  useEffect(() => {
+    isSyncingRef.current = isSyncing;
+  }, [isSyncing]);
 
   const handleSavePermissions = (decisions: Record<AppPermissionKey, PermissionDecision>) => {
     const next = savePermissionsState({
@@ -251,7 +302,32 @@ export default function App() {
   const toggleHomeSection = (
     key: 'research' | 'exams' | 'pdf' | 'grades' | 'notes' | 'idDocs'
   ) => {
-    setExpandedSections((prev) => ({ ...prev, [key]: !prev[key] }));
+    setExpandedSections((prev) => {
+      const willOpen = !prev[key];
+      if (key === 'pdf' || key === 'idDocs') {
+        return {
+          ...prev,
+          pdf: key === 'pdf' ? willOpen : false,
+          idDocs: key === 'idDocs' ? willOpen : false,
+        };
+      }
+      return { ...prev, [key]: willOpen };
+    });
+  };
+
+  const toggleHorizontalSection = (
+    key: 'exams' | 'grades' | 'notes' | 'research'
+  ) => {
+    setExpandedSections((prev) => {
+      const willOpen = !prev[key];
+      return {
+        ...prev,
+        exams: key === 'exams' ? willOpen : false,
+        grades: key === 'grades' ? willOpen : false,
+        notes: key === 'notes' ? willOpen : false,
+        research: key === 'research' ? willOpen : false,
+      };
+    });
   };
 
   // Sequential notes/handouts custom order & 3-dot menu state
@@ -290,6 +366,7 @@ export default function App() {
         syncStatus: 'pending',
       };
       await saveDocument(newDoc);
+      setSyncQueue(enqueueOfflineOperation('document', newDoc.id, 'upsert'));
       setDocuments((prev) => [...prev, newDoc]);
       setHandoutUploadOpen(false);
       showToast(`تم تحميل الملزمة «${cleanTitle}» بنجاح.`);
@@ -397,9 +474,10 @@ export default function App() {
     };
   }, [showToast]);
 
-  // Check version.json silently on app open (and clean ?_updated param after reload)
+  // Check version.json silently on app open when online (and clean ?_updated param after reload)
   useEffect(() => {
     clearUpdateQueryParam();
+    if (typeof navigator !== 'undefined' && !navigator.onLine) return;
     let active = true;
     void checkForAppUpdate().then((result) => {
       if (!active) return;
@@ -471,8 +549,14 @@ export default function App() {
 
   // Track online/offline status
   useEffect(() => {
-    const goOnline = () => setIsOnline(true);
-    const goOffline = () => setIsOnline(false);
+    const goOnline = () => {
+      isOnlineRef.current = true;
+      setIsOnline(true);
+    };
+    const goOffline = () => {
+      isOnlineRef.current = false;
+      setIsOnline(false);
+    };
     window.addEventListener('online', goOnline);
     window.addEventListener('offline', goOffline);
     return () => {
@@ -481,26 +565,51 @@ export default function App() {
     };
   }, []);
 
-  // Subscribe to Firebase Auth state (Auth Readiness Gate) & finish any Capacitor/Web redirect sign-in
+  // Subscribe to Firebase Auth state (with offline cached profile continuity) & finish redirect sign-in
   useEffect(() => {
+    if (typeof navigator !== 'undefined' && !navigator.onLine) {
+      const cached = loadCachedAuthProfile();
+      if (cached) {
+        setGoogleUser(cached);
+        setAuthReady(true);
+      }
+    }
+
     const unsubscribe = subscribeToFirebaseAuth((_user, profile) => {
-      setGoogleUser(profile);
-      setAuthReady(true);
-      if (profile) setAuthError(null);
+      if (profile) {
+        saveCachedAuthProfile(profile);
+        setGoogleUser(profile);
+        setAuthReady(true);
+        setAuthError(null);
+      } else if (typeof navigator === 'undefined' || navigator.onLine) {
+        saveCachedAuthProfile(null);
+        setGoogleUser(null);
+        setAuthReady(true);
+      } else {
+        // Offline: keep cached profile so previously signed-in users enter local data immediately
+        const cached = loadCachedAuthProfile();
+        setGoogleUser(cached);
+        setAuthReady(true);
+      }
     });
-    void resolveFirebaseRedirectResult()
-      .then((profile) => {
-        if (profile) {
-          setGoogleUser(profile);
-          setAuthError(null);
-          showToast(`مرحباً ${profile.name} — تم ربط حساب Google بـ Firebase.`);
-        }
-      })
-      .catch((err) => {
-        const msg = formatFirebaseErrorAr(err);
-        setAuthError(msg);
-        showToast(msg);
-      });
+
+    if (typeof navigator === 'undefined' || navigator.onLine) {
+      void resolveFirebaseRedirectResult()
+        .then((profile) => {
+          if (profile) {
+            saveCachedAuthProfile(profile);
+            setGoogleUser(profile);
+            setAuthError(null);
+            showToast(`مرحباً ${profile.name} — تم ربط حساب Google بـ Firebase.`);
+          }
+        })
+        .catch((err) => {
+          if (typeof navigator !== 'undefined' && !navigator.onLine) return;
+          const msg = formatFirebaseErrorAr(err);
+          setAuthError(msg);
+          showToast(msg);
+        });
+    }
     return unsubscribe;
   }, [showToast]);
 
@@ -529,6 +638,7 @@ export default function App() {
         } else {
           const parsed = ensureIraqiResearch(await importResearchFile(file));
           await saveResearch(parsed);
+          setSyncQueue(enqueueOfflineOperation('research', parsed.id, 'upsert'));
           setResearches((prev) => [parsed, ...prev]);
           setActiveTab('research');
           setEditingResearch(parsed);
@@ -560,6 +670,7 @@ export default function App() {
       syncStatus: 'pending',
     };
     void saveDocument(doc).then(() => {
+      setSyncQueue(enqueueOfflineOperation('document', doc.id, 'upsert'));
       setDocuments((prev) => [doc, ...prev]);
       showToast('تم استلام المحتوى المشارك وحفظه في مكتبتك.');
     });
@@ -569,17 +680,89 @@ export default function App() {
   const pendingCount = useMemo(() => {
     const d = documents.filter((x) => x.syncStatus === 'pending').length;
     const r = researches.filter((x) => x.syncStatus === 'pending').length;
-    return d + r;
-  }, [documents, researches]);
+    return Math.max(d + r, syncQueue.length);
+  }, [documents, researches, syncQueue.length]);
 
   const statusText = useMemo(() => {
     if (!ready) return 'جاري التحميل...';
-    if (!isOnline) return 'دون إنترنت';
-    if (!authReady) return 'جاري التحقق من الحساب...';
-    if (!googleUser) return 'محفوظ محلياً (غير مسجل)';
+    if (isSyncing) return 'جارٍ المزامنة...';
+    if (!isOnline) return 'وضع بدون إنترنت (تُحفَظ البيانات محلياً)';
+    if (!authReady) return 'متصل بالإنترنت';
+    if (!googleUser) return 'متصل بالإنترنت (محفوظ محلياً)';
     if (pendingCount > 0) return `بانتظار المزامنة (${pendingCount})`;
-    return 'متزامن مع Firebase';
-  }, [ready, isOnline, authReady, googleUser, pendingCount]);
+    return 'متصل بالإنترنت';
+  }, [ready, isSyncing, isOnline, authReady, googleUser, pendingCount]);
+
+  // Silent background sync runner triggered on browser `online` event and after local mutations
+  const runAutoSync = useCallback(async () => {
+    if (
+      !ready ||
+      autoSyncRunningRef.current ||
+      isSyncingRef.current ||
+      !isOnlineRef.current ||
+      !autoSyncEnabledRef.current ||
+      !accountsGrantedRef.current ||
+      !googleUserRef.current
+    ) {
+      return;
+    }
+
+    const currentQueue = loadOfflineSyncQueue();
+    const currentDocs = documentsRef.current;
+    const currentRes = researchesRef.current;
+    const hasPendingItems =
+      currentQueue.length > 0 ||
+      currentDocs.some((x) => x.syncStatus === 'pending') ||
+      currentRes.some((x) => x.syncStatus === 'pending');
+
+    if (!hasPendingItems) return;
+
+    autoSyncRunningRef.current = true;
+    setIsSyncing(true);
+    setSyncQueue(markQueueSyncing());
+    try {
+      const { syncedAt } = await syncAllToFirestore(
+        googleUserRef.current,
+        currentDocs,
+        currentRes
+      );
+      const synced = await markAllSynced(currentDocs, currentRes, syncedAt);
+      setDocuments(synced.documents);
+      setResearches(synced.researches);
+      setSettings((prev) => ({ ...prev, lastSyncedAt: syncedAt }));
+      setSyncQueue(clearOfflineSyncQueue());
+      showToast('تمت مزامنة التغييرات المحلية تلقائياً مع Firebase.');
+    } catch (err) {
+      setSyncQueue(markQueueFailed(formatFirebaseErrorAr(err)));
+    } finally {
+      autoSyncRunningRef.current = false;
+      setIsSyncing(false);
+    }
+  }, [ready, showToast]);
+
+  // Trigger auto-sync whenever the browser regains connectivity
+  useEffect(() => {
+    if (!ready || !isOnline || !autoSyncEnabled || !googleUser || !accountsGranted) return;
+    if (syncQueue.length === 0 && pendingCount === 0) return;
+    if (autoSyncTimerRef.current) window.clearTimeout(autoSyncTimerRef.current);
+    autoSyncTimerRef.current = window.setTimeout(() => {
+      void runAutoSync();
+    }, 1800);
+    return () => {
+      if (autoSyncTimerRef.current) window.clearTimeout(autoSyncTimerRef.current);
+    };
+  }, [ready, isOnline, autoSyncEnabled, googleUser, accountsGranted, syncQueue.length, pendingCount, runAutoSync]);
+
+  const handleToggleAutoSync = async (enabled: boolean) => {
+    const next: AppSettings = { ...settings, autoSyncEnabled: enabled };
+    setSettings(next);
+    await saveSettings(next).catch(() => {});
+    showToast(
+      enabled
+        ? 'تم تفعيل المزامنة التلقائية عند الاتصال بالإنترنت.'
+        : 'تم إيقاف المزامنة التلقائية — ستُحفَظ التغييرات محلياً فقط.'
+    );
+  };
 
   const filteredDocuments = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
@@ -668,6 +851,7 @@ export default function App() {
         showToast('جاري تحويلك لإتمام تسجيل الدخول بحساب Google...');
         return null;
       }
+      saveCachedAuthProfile(profile);
       setGoogleUser(profile);
       setAuthError(null);
       showToast(`مرحباً ${profile.name} — تم ربط حساب Google بـ Firebase.`);
@@ -684,11 +868,15 @@ export default function App() {
 
   const handleGoogleSignOut = async () => {
     setAuthError(null);
+    saveCachedAuthProfile(null);
     try {
-      await signOutFirebase();
+      if (isOnline) {
+        await signOutFirebase();
+      }
       setGoogleUser(null);
       showToast('تم تسجيل الخروج من حساب Google.');
     } catch (err) {
+      setGoogleUser(null);
       const msg = formatFirebaseErrorAr(err);
       setAuthError(msg);
       showToast(msg);
@@ -697,15 +885,19 @@ export default function App() {
 
   const executeCloudUpload = async (profile: GoogleAccountProfile) => {
     setIsSyncing(true);
+    setSyncQueue(markQueueSyncing());
     try {
       const { syncedAt } = await syncAllToFirestore(profile, documents, researches);
       const synced = await markAllSynced(documents, researches, syncedAt);
       setDocuments(synced.documents);
       setResearches(synced.researches);
       setSettings((prev) => ({ ...prev, lastSyncedAt: syncedAt }));
+      setSyncQueue(clearOfflineSyncQueue());
       showToast('تمت المزامنة وحفظ جميع ملفاتك وبحوثك على Firebase بنجاح.');
     } catch (err) {
-      showToast(formatFirebaseErrorAr(err));
+      const msg = formatFirebaseErrorAr(err);
+      setSyncQueue(markQueueFailed(msg));
+      showToast(msg);
     } finally {
       setIsSyncing(false);
     }
@@ -797,6 +989,7 @@ export default function App() {
             const nextSettings = { ...settings, lastSyncedAt: syncedAt };
             setSettings(nextSettings);
             await saveSettings(nextSettings).catch(() => {});
+            setSyncQueue(clearOfflineSyncQueue());
             showToast('تمت استعادة ملفاتك وبحوثك من Firebase بنجاح.');
           } catch (err) {
             showToast(formatFirebaseErrorAr(err));
@@ -842,29 +1035,36 @@ export default function App() {
 
   const handleSaveDoc = async (doc: StudyDocument) => {
     await saveDocument(doc);
+    setSyncQueue(enqueueOfflineOperation('document', doc.id, 'upsert'));
     setDocuments((prev) => {
       const exists = prev.some((d) => d.id === doc.id);
       const next = exists ? prev.map((d) => (d.id === doc.id ? doc : d)) : [doc, ...prev];
       return [...next].sort((a, b) => b.updatedAt - a.updatedAt);
     });
     setDocModalOpen(false);
-    showToast('تم حفظ الملف محلياً.');
+    showToast(isOnline ? 'تم حفظ الملف محلياً.' : 'تم الحفظ محلياً (بانتظار المزامنة عند الاتصال).');
   };
 
   const handleSaveExamDoc = async (doc: StudyDocument) => {
     await saveDocument(doc);
+    setSyncQueue(enqueueOfflineOperation('document', doc.id, 'upsert'));
     setDocuments((prev) => {
       const exists = prev.some((d) => d.id === doc.id);
       const next = exists ? prev.map((d) => (d.id === doc.id ? doc : d)) : [doc, ...prev];
       return [...next].sort((a, b) => b.updatedAt - a.updatedAt);
     });
     setEditingExamDoc(doc);
-    showToast('تم حفظ قالب الأسئلة محلياً بنجاح.');
+    showToast(
+      isOnline
+        ? 'تم حفظ قالب الأسئلة محلياً بنجاح.'
+        : 'تم حفظ قالب الأسئلة محلياً (بانتظار المزامنة عند الاتصال).'
+    );
   };
 
   const handleDeleteDoc = async (id: string) => {
     await deleteDocument(id);
     await deleteHandoutBinary(id);
+    setSyncQueue(enqueueOfflineOperation('document', id, 'delete'));
     setDocuments((prev) => prev.filter((d) => d.id !== id));
     setDocModalOpen(false);
     showToast('تم حذف الملف.');
@@ -872,6 +1072,7 @@ export default function App() {
 
   const handleDeleteExamDoc = async (id: string) => {
     await deleteDocument(id);
+    setSyncQueue(enqueueOfflineOperation('document', id, 'delete'));
     setDocuments((prev) => prev.filter((d) => d.id !== id));
     setEditingExamDoc(null);
     showToast('تم حذف قالب الأسئلة.');
@@ -895,6 +1096,7 @@ export default function App() {
       syncStatus: 'pending',
     };
     await saveDocument(doc);
+    setSyncQueue(enqueueOfflineOperation('document', doc.id, 'upsert'));
     setDocuments((prev) => [doc, ...prev]);
     showToast('تم حفظ النص المستخرج كمستند جديد في مكتبتك.');
   };
@@ -903,6 +1105,7 @@ export default function App() {
     try {
       const parsed = ensureIraqiResearch(await importResearchFile(file));
       await saveResearch(parsed);
+      setSyncQueue(enqueueOfflineOperation('research', parsed.id, 'upsert'));
       setResearches((prev) => [parsed, ...prev]);
       setActiveTab('research');
       setEditingResearch(parsed);
@@ -922,6 +1125,7 @@ export default function App() {
         syncStatus: 'pending',
       };
       await saveResearch(updated);
+      setSyncQueue(enqueueOfflineOperation('research', updated.id, 'upsert'));
       setResearches((prev) => {
         const exists = prev.some((r) => r.id === updated.id);
         const next = exists ? prev.map((r) => (r.id === updated.id ? updated : r)) : [updated, ...prev];
@@ -929,7 +1133,11 @@ export default function App() {
       });
       if (!silent) {
         setEditingResearch(updated);
-        showToast('تم حفظ البحث الجامعي محلياً.');
+        showToast(
+          isOnlineRef.current
+            ? 'تم حفظ البحث الجامعي محلياً.'
+            : 'تم حفظ البحث محلياً (بانتظار المزامنة عند الاتصال).'
+        );
       }
     },
     [showToast]
@@ -937,6 +1145,7 @@ export default function App() {
 
   const handleDeleteResearch = async (id: string) => {
     await deleteResearch(id);
+    setSyncQueue(enqueueOfflineOperation('research', id, 'delete'));
     setResearches((prev) => prev.filter((r) => r.id !== id));
     setEditingResearch(null);
     showToast('تم حذف البحث.');
@@ -965,6 +1174,9 @@ export default function App() {
         throw new Error('صيغة ملف النسخة الاحتياطية غير صحيحة.');
       }
       const next = await replaceAllFromBackup(parsed);
+      next.documents.forEach((d) => enqueueOfflineOperation('document', d.id, 'upsert'));
+      next.researches.forEach((r) => enqueueOfflineOperation('research', r.id, 'upsert'));
+      setSyncQueue(loadOfflineSyncQueue());
       setDocuments(next.documents);
       setResearches(next.researches);
       setEditingResearch(null);
@@ -1006,142 +1218,47 @@ export default function App() {
 
   return (
     <>
-      <div className="app-root flex min-h-screen flex-col bg-[var(--surface)] text-[var(--on-surface)] pb-16">
-        {/* Top Bar: Clean 3-zone desktop contract, compact sticky mobile bar */}
-        <header className="sticky top-0 z-20 border-b border-[var(--outline-subtle)] bg-[var(--surface)]/92 backdrop-blur-md">
-          <div className="mx-auto flex h-14 max-w-6xl items-center justify-between gap-1.5 px-2.5 sm:gap-4 sm:px-4 lg:h-16 lg:gap-8 lg:px-6">
-            {/* Zone 1: Brand wordmark */}
+      <div
+        className={`app-root flex min-h-screen flex-col text-[var(--on-surface)] ${
+          horizontalNavOpen ? 'pb-32' : 'pb-24'
+        }`}
+      >
+        {/* Top Bar: 52px gradient rounded-18px logo + bold split name + subtitle, and 46px circular white icon buttons */}
+        <header className="sticky top-0 z-20 bg-[var(--surface)]/80 backdrop-blur-lg">
+          <div className="mx-auto flex max-w-[560px] items-center justify-between gap-3 px-[18px] py-3.5">
+            {/* Brand Lockup */}
             <button
               type="button"
               onClick={() => handleSelectNav('home')}
-              className="flex items-center gap-1.5 sm:gap-2 whitespace-nowrap shrink-0"
+              className="klt-press flex min-w-0 items-center gap-3 text-right"
             >
-              <span className="flex h-8 w-8 shrink-0 items-center justify-center sm:h-9 sm:w-9 lg:h-10 lg:w-10">
-                <img
-                  src="/icon.png"
-                  alt="شعار تطبيق كلمات"
-                  width={40}
-                  height={40}
-                  className="h-full w-full rounded-full object-contain drop-shadow-sm"
-                />
+              <span
+                className="klt-grad-primary flex h-[52px] w-[52px] shrink-0 items-center justify-center rounded-[18px] text-[24px] font-black text-white shadow-[0_10px_24px_rgba(11,107,91,0.28)]"
+                aria-hidden="true"
+              >
+                ك
               </span>
-              <span className="text-base font-extrabold tracking-tight sm:text-xl">كلمات</span>
+              <span className="min-w-0">
+                <span className="block truncate text-[22px] font-black leading-tight tracking-tight text-[var(--on-surface)]">
+                  كلـ<span className="text-[var(--primary)]">مات</span>
+                </span>
+                <span className="mt-0.5 block truncate text-[11px] font-medium text-[var(--on-surface-variant)]">
+                  منظم الملفات والبحوث
+                </span>
+              </span>
             </button>
 
-            {/* Zone 2: Mobile compact pill (Home & Files) */}
-            <nav
-              className="flex items-center gap-0.5 rounded-full border border-[var(--outline-variant)] bg-[var(--surface-card)] p-0.5 shadow-[0_6px_18px_-8px_rgba(19,34,32,0.16)] lg:hidden"
-              aria-label="التنقل السريع"
-            >
-              {HEADER_MOBILE_NAV_ITEMS.map((item) => {
-                const Icon = item.icon;
-                const isActive = activeTab === item.id;
-                return (
-                  <button
-                    key={item.id}
-                    type="button"
-                    onClick={() => handleSelectNav(item.id)}
-                    aria-label={item.label}
-                    title={item.label}
-                    className={`inline-flex h-8 w-8 items-center justify-center rounded-full transition-all sm:h-9 sm:w-auto sm:gap-1.5 sm:px-3 ${
-                      isActive
-                        ? 'bg-[var(--pill-dark)] text-[var(--pill-dark-ink)] shadow-sm'
-                        : 'text-[var(--on-surface-variant)] hover:bg-[var(--surface-low)] hover:text-[var(--on-surface)]'
-                    }`}
-                  >
-                    <Icon className="h-[17px] w-[17px] shrink-0" />
-                    <span className="hidden text-xs font-bold whitespace-nowrap sm:inline">
-                      {item.label}
-                    </span>
-                  </button>
-                );
-              })}
-            </nav>
-
-            {/* Zone 2: Desktop floating white pill nav bar */}
-            <nav
-              className="hidden items-center gap-1 rounded-full border border-[var(--outline-variant)] bg-[var(--surface-card)] p-1 shadow-[0_6px_22px_-8px_rgba(19,34,32,0.14)] lg:flex"
-              aria-label="التنقل الرئيسي"
-            >
-              {NAV_ITEMS.map((item) => {
-                const isActive = activeTab === item.id;
-                return (
-                  <button
-                    key={item.id}
-                    type="button"
-                    onClick={() => handleSelectNav(item.id)}
-                    className={`rounded-full px-4 py-1.5 text-sm font-bold whitespace-nowrap shrink-0 transition-all ${
-                      isActive
-                        ? 'bg-[var(--pill-dark)] text-[var(--pill-dark-ink)] shadow-sm'
-                        : 'text-[var(--on-surface-variant)] hover:bg-[var(--surface-low)] hover:text-[var(--on-surface)]'
-                    }`}
-                  >
-                    {item.label}
-                  </button>
-                );
-              })}
-            </nav>
-
-            {/* Zone 3: Actions */}
-            <div className="flex items-center gap-1 sm:gap-2 shrink-0">
+            {/* Opposite circular white 46px icon buttons */}
+            <div className="flex shrink-0 items-center gap-2">
               <button
                 type="button"
                 onClick={() => setScannerOpen(true)}
-                className="inline-flex h-8 w-8 sm:h-10 sm:w-10 items-center justify-center rounded-full border border-[var(--outline-variant)] bg-[var(--surface-card)] text-[var(--primary)] shadow-xs transition-colors hover:border-[var(--primary)]/45 hover:bg-[var(--surface-variant)]"
                 aria-label="الماسح الضوئي (سكنر)"
                 title="سكنر المستندات"
+                className="klt-icon-btn inline-flex h-[46px] w-[46px] items-center justify-center text-[var(--primary)]"
               >
-                <ScanLine className="h-[16px] w-[16px] sm:h-[18px] sm:w-[18px]" />
+                <ScanLine className="h-[20px] w-[20px]" strokeWidth={1.9} />
               </button>
-              <button
-                type="button"
-                onClick={handleToggleTheme}
-                className="hidden sm:inline-flex h-9 w-9 sm:h-10 sm:w-10 items-center justify-center rounded-full border border-[var(--outline-variant)] bg-[var(--surface-card)] text-[var(--on-surface-variant)] shadow-xs transition-colors hover:border-[var(--primary)]/45 hover:text-[var(--primary)]"
-                aria-label={settings.theme === 'dark' ? 'التبديل إلى الوضع الفاتح' : 'التبديل إلى الوضع الداكن'}
-              >
-                {settings.theme === 'dark' ? (
-                  <Sun className="h-[17px] w-[17px] sm:h-[18px] sm:w-[18px]" />
-                ) : (
-                  <Moon className="h-[17px] w-[17px] sm:h-[18px] sm:w-[18px]" />
-                )}
-              </button>
-              {googleUser ? (
-                <button
-                  type="button"
-                  onClick={() => handleSelectNav('settings')}
-                  className="inline-flex min-h-[36px] sm:min-h-[38px] items-center gap-2 rounded-full border border-[var(--outline-variant)] bg-[var(--surface-card)] py-1 pr-1 pl-1 sm:pl-3 text-xs font-bold whitespace-nowrap shrink-0 shadow-xs hover:border-[var(--primary)]"
-                  title={googleUser.email}
-                >
-                  {googleUser.picture ? (
-                    <img
-                      src={googleUser.picture}
-                      alt={googleUser.name}
-                      referrerPolicy="no-referrer"
-                      className="h-7 w-7 rounded-full object-cover"
-                    />
-                  ) : (
-                    <span className="flex h-7 w-7 items-center justify-center rounded-full bg-[var(--pill-dark)] text-[11px] font-bold text-[var(--pill-dark-ink)]">
-                      {googleUser.name.slice(0, 1)}
-                    </span>
-                  )}
-                  <span className="hidden max-w-[96px] truncate sm:inline">{googleUser.name}</span>
-                </button>
-              ) : (
-                <div className={`flex items-center shrink-0 ${!accountsGranted && permissionsState.hasPrompted ? 'opacity-55' : ''}`}>
-                  <GoogleSignInButton
-                    compact
-                    disabled={isSigningIn}
-                    label={
-                      !accountsGranted && permissionsState.hasPrompted
-                        ? 'مقفل'
-                        : isSigningIn
-                          ? 'جاري...'
-                          : 'دخول'
-                    }
-                    onClick={() => handleGoogleSignIn()}
-                  />
-                </div>
-              )}
               <button
                 type="button"
                 onClick={() => setSideMenuOpen((prev) => !prev)}
@@ -1155,16 +1272,16 @@ export default function App() {
                       ? 'القائمة — توجد تغييرات بانتظار المزامنة'
                       : 'القائمة'
                 }
-                className={`relative inline-flex h-8 w-8 sm:h-10 sm:w-10 items-center justify-center rounded-full transition-colors ${
+                className={`klt-icon-btn relative inline-flex h-[46px] w-[46px] items-center justify-center ${
                   sideMenuOpen
-                    ? 'bg-[var(--pill-dark)] text-[var(--pill-dark-ink)] shadow-sm'
-                    : 'border border-[var(--outline-variant)] bg-[var(--surface-card)] text-[var(--on-surface)] shadow-xs hover:border-[var(--primary)]/45 hover:text-[var(--primary)]'
+                    ? '!bg-[var(--pill-dark)] text-[var(--pill-dark-ink)]'
+                    : 'text-[var(--on-surface)]'
                 }`}
               >
-                <Menu className="h-[17px] w-[17px] sm:h-5 sm:w-5" />
+                <Menu className="h-[20px] w-[20px]" strokeWidth={1.9} />
                 {(updateAvailable || (pendingCount > 0 && googleUser && accountsGranted)) && !sideMenuOpen && (
                   <span
-                    className="absolute right-1.5 top-1.5 h-2.5 w-2.5 rounded-full bg-[var(--accent)] ring-2 ring-[var(--surface-card)]"
+                    className="absolute right-2.5 top-2.5 h-2.5 w-2.5 rounded-full bg-[var(--accent)] ring-2 ring-[var(--surface-card)]"
                     aria-hidden="true"
                   />
                 )}
@@ -1173,10 +1290,10 @@ export default function App() {
           </div>
         </header>
 
-        {/* Side Dropdown / Drawer Menu (opens on the side of the Menu button) */}
+        {/* Side Drawer Menu */}
         {sideMenuOpen && (
           <div
-            className="no-print fixed inset-0 z-50 flex justify-end bg-black/45 backdrop-blur-[2px]"
+            className="no-print fixed inset-0 z-50 flex justify-end bg-[#061613]/45 backdrop-blur-[3px]"
             onClick={(e) => {
               if (e.target === e.currentTarget) setSideMenuOpen(false);
             }}
@@ -1191,59 +1308,113 @@ export default function App() {
               role="dialog"
               aria-modal="true"
               aria-label="القائمة الجانبية"
-              className="flex h-full w-72 max-w-[82vw] flex-col border-r border-[var(--outline-variant)] bg-[var(--surface-card)] p-4 text-[var(--on-surface)] shadow-2xl"
+              className="flex h-full w-[300px] max-w-[85vw] flex-col rounded-r-[28px] bg-[var(--surface-card)] p-5 text-[var(--on-surface)] shadow-2xl"
             >
               {/* Drawer Header */}
-              <div className="mb-4 flex items-center justify-between border-b border-[var(--outline-subtle)] pb-3">
+              <div className="mb-5 flex items-center justify-between border-b border-[var(--outline-subtle)] pb-4">
                 <div className="flex items-center gap-2.5">
                   <img
                     src="/icon.png"
                     alt="شعار تطبيق كلمات"
-                    width={32}
-                    height={32}
-                    className="h-8 w-8 rounded-full object-contain drop-shadow-xs"
+                    width={38}
+                    height={38}
+                    className="h-9 w-9 rounded-full object-contain shadow-xs"
                   />
-                  <span className="text-base font-extrabold">كلمات</span>
+                  <div>
+                    <span className="block text-base font-black leading-tight">
+                      كلـ<span className="text-[var(--primary)]">مات</span>
+                    </span>
+                    <span className="block text-[10px] font-medium text-[var(--on-surface-variant)]">
+                      القائمة السريعة
+                    </span>
+                  </div>
                 </div>
                 <button
                   type="button"
                   onClick={() => setSideMenuOpen(false)}
                   aria-label="رجوع"
                   title="رجوع"
-                  className="inline-flex min-h-[34px] items-center gap-1 rounded-xl bg-[var(--surface-low)] px-2.5 text-xs font-extrabold text-[var(--on-surface)] transition-colors hover:bg-[var(--surface-container)]"
+                  className="klt-press inline-flex min-h-[36px] items-center gap-1 rounded-full bg-[var(--surface-low)] px-3 text-xs font-bold text-[var(--on-surface)]"
                 >
-                  <ArrowRight className="h-4 w-4" />
+                  <ArrowRight className="h-4 w-4" strokeWidth={1.9} />
                   <span>رجوع</span>
                 </button>
               </div>
 
+              {/* Account Mini Card inside Drawer */}
+              <div className="mb-4">
+                {googleUser ? (
+                  <button
+                    type="button"
+                    onClick={() => handleSelectNav('settings')}
+                    className="klt-press flex w-full items-center gap-3 rounded-[20px] bg-[var(--surface-low)] p-3 text-right"
+                  >
+                    {googleUser.picture ? (
+                      <img
+                        src={googleUser.picture}
+                        alt={googleUser.name}
+                        referrerPolicy="no-referrer"
+                        className="h-10 w-10 shrink-0 rounded-full object-cover"
+                      />
+                    ) : (
+                      <span className="klt-grad-primary flex h-10 w-10 shrink-0 items-center justify-center rounded-full text-sm font-black text-white">
+                        {googleUser.name.slice(0, 1)}
+                      </span>
+                    )}
+                    <div className="min-w-0 flex-1">
+                      <p className="truncate text-xs font-black">{googleUser.name}</p>
+                      <p className="truncate text-[10px] text-[var(--on-surface-variant)]" dir="ltr">
+                        {googleUser.email}
+                      </p>
+                    </div>
+                  </button>
+                ) : (
+                  <div className={`${!accountsGranted && permissionsState.hasPrompted ? 'opacity-60' : ''}`}>
+                    <GoogleSignInButton
+                      disabled={isSigningIn}
+                      label={
+                        !accountsGranted && permissionsState.hasPrompted
+                          ? 'إذن الحسابات مقفل'
+                          : isSigningIn
+                            ? 'جاري الدخول...'
+                            : 'تسجيل الدخول بحساب Google'
+                      }
+                      onClick={() => {
+                        setSideMenuOpen(false);
+                        void handleGoogleSignIn();
+                      }}
+                    />
+                  </div>
+                )}
+              </div>
+
               {/* Menu Items */}
-              <div className="space-y-2">
+              <div className="space-y-2.5 overflow-y-auto">
                 <button
                   type="button"
                   onClick={() => handleSelectNav('settings')}
-                  className={`flex w-full items-center gap-3 rounded-xl px-3.5 py-3 text-right text-sm font-bold transition-colors ${
+                  className={`klt-press flex w-full items-center gap-3 rounded-[20px] p-2.5 text-right text-sm font-bold ${
                     activeTab === 'settings'
                       ? 'bg-[var(--pill-dark)] text-[var(--pill-dark-ink)] shadow-sm'
-                      : 'bg-[var(--surface-low)] text-[var(--on-surface)] hover:bg-[var(--surface-container)]'
+                      : 'bg-[var(--surface-low)] text-[var(--on-surface)]'
                   }`}
                 >
                   <span
-                    className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-lg ${
+                    className={`flex h-11 w-11 shrink-0 items-center justify-center rounded-[14px] ${
                       activeTab === 'settings'
                         ? 'bg-white/15 text-[var(--pill-dark-ink)]'
-                        : 'bg-[var(--surface-card)] text-[var(--primary)] shadow-xs'
+                        : 'bg-[var(--primary-soft)] text-[var(--primary)]'
                     }`}
                   >
-                    <Settings className="h-[18px] w-[18px]" />
+                    <Settings className="h-5 w-5" strokeWidth={1.9} />
                   </span>
-                  <span className="flex-1">الإعدادات</span>
+                  <span className="flex-1 text-[13px] font-black">الإعدادات والأذونات</span>
                 </button>
 
                 <button
                   type="button"
                   onClick={handleToggleTheme}
-                  className="flex w-full items-center justify-between gap-3 rounded-xl bg-[var(--surface-low)] px-3.5 py-3 text-right text-sm font-bold text-[var(--on-surface)] transition-colors hover:bg-[var(--surface-container)]"
+                  className="klt-press flex w-full items-center justify-between gap-3 rounded-[20px] bg-[var(--surface-low)] p-2.5 text-right text-[var(--on-surface)]"
                   aria-label={
                     settings.theme === 'dark'
                       ? 'التبديل إلى الوضع النهاري'
@@ -1251,26 +1422,26 @@ export default function App() {
                   }
                 >
                   <div className="flex items-center gap-3">
-                    <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-[var(--surface-card)] text-[var(--primary)] shadow-xs">
+                    <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-[14px] bg-[var(--status-amber-bg)] text-[var(--status-amber)]">
                       {settings.theme === 'dark' ? (
-                        <Sun className="h-[18px] w-[18px]" />
+                        <Sun className="h-5 w-5" strokeWidth={1.9} />
                       ) : (
-                        <Moon className="h-[18px] w-[18px]" />
+                        <Moon className="h-5 w-5" strokeWidth={1.9} />
                       )}
                     </span>
                     <div className="text-right">
-                      <p className="text-sm font-bold leading-snug">
+                      <p className="text-[13px] font-black leading-snug">
                         {settings.theme === 'dark' ? 'الوضع النهاري' : 'الوضع الليلي'}
                       </p>
-                      <p className="text-[11px] font-normal text-[var(--on-surface-variant)]">
-                        {settings.theme === 'dark' ? 'مفعّل حالياً: الليلي' : 'مفعّل حالياً: النهاري'}
+                      <p className="text-[11px] text-[var(--on-surface-variant)]">
+                        {settings.theme === 'dark' ? 'مفعّل: الليلي' : 'مفعّل: النهاري'}
                       </p>
                     </div>
                   </div>
                   <span
                     aria-hidden="true"
                     className={`relative inline-flex h-6 w-11 shrink-0 items-center rounded-full transition-colors ${
-                      settings.theme === 'dark' ? 'bg-[var(--primary)]' : 'bg-[var(--outline-variant)]'
+                      settings.theme === 'dark' ? 'klt-grad-primary' : 'bg-[var(--outline-variant)]'
                     }`}
                   >
                     <span
@@ -1288,12 +1459,12 @@ export default function App() {
                     setSideMenuOpen(false);
                     void handleSyncCloud();
                   }}
-                  className={`flex w-full items-center gap-3 rounded-xl bg-[var(--surface-low)] px-3.5 py-3 text-right text-sm font-bold text-[var(--on-surface)] transition-colors hover:bg-[var(--surface-container)] disabled:opacity-60 ${
+                  className={`klt-press flex w-full items-center gap-3 rounded-[20px] bg-[var(--surface-low)] p-2.5 text-right text-[var(--on-surface)] disabled:opacity-60 ${
                     !accountsGranted && permissionsState.hasPrompted ? 'opacity-60' : ''
                   }`}
                 >
-                  <span className="relative flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-[var(--surface-card)] text-[var(--primary)] shadow-xs">
-                    <RefreshCw className={`h-[18px] w-[18px] ${isSyncing ? 'animate-spin' : ''}`} />
+                  <span className="relative flex h-11 w-11 shrink-0 items-center justify-center rounded-[14px] bg-[var(--status-blue-bg)] text-[var(--status-blue)]">
+                    <RefreshCw className={`h-5 w-5 ${isSyncing ? 'animate-spin' : ''}`} strokeWidth={1.9} />
                     {pendingCount > 0 && googleUser && accountsGranted && (
                       <span
                         className="absolute -top-0.5 -right-0.5 h-2.5 w-2.5 rounded-full bg-[var(--accent)] ring-2 ring-[var(--surface-card)]"
@@ -1302,8 +1473,8 @@ export default function App() {
                     )}
                   </span>
                   <div className="flex-1 text-right">
-                    <p className="text-sm font-bold leading-snug">المزامنة</p>
-                    <p className="text-[11px] font-normal text-[var(--on-surface-variant)]">
+                    <p className="text-[13px] font-black leading-snug">المزامنة</p>
+                    <p className="text-[11px] text-[var(--on-surface-variant)]">
                       {!accountsGranted && permissionsState.hasPrompted
                         ? 'إذن الحسابات مرفوض'
                         : isSyncing
@@ -1321,14 +1492,14 @@ export default function App() {
                     setSideMenuOpen(false);
                     void handleShareApp();
                   }}
-                  className="flex w-full items-center gap-3 rounded-xl bg-[var(--surface-low)] px-3.5 py-3 text-right text-sm font-bold text-[var(--on-surface)] transition-colors hover:bg-[var(--surface-container)]"
+                  className="klt-press flex w-full items-center gap-3 rounded-[20px] bg-[var(--surface-low)] p-2.5 text-right text-[var(--on-surface)]"
                 >
-                  <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-[var(--surface-card)] text-[var(--primary)] shadow-xs">
-                    <Share2 className="h-[18px] w-[18px]" />
+                  <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-[14px] bg-[var(--status-green-bg)] text-[var(--status-green)]">
+                    <Share2 className="h-5 w-5" strokeWidth={1.9} />
                   </span>
                   <div className="flex-1 text-right">
-                    <p className="text-sm font-bold leading-snug">مشاركة التطبيق</p>
-                    <p className="text-[11px] font-normal text-[var(--on-surface-variant)]">
+                    <p className="text-[13px] font-black leading-snug">مشاركة التطبيق</p>
+                    <p className="text-[11px] text-[var(--on-surface-variant)]">
                       إرسال رابط تطبيق كلمات
                     </p>
                   </div>
@@ -1341,28 +1512,29 @@ export default function App() {
                     setSideMenuOpen(false);
                     void handleCheckAppUpdate();
                   }}
-                  className={`flex w-full items-center gap-3 rounded-xl px-3.5 py-3 text-right text-sm font-bold transition-colors ${
+                  className={`klt-press flex w-full items-center gap-3 rounded-[20px] p-2.5 text-right ${
                     updateAvailable
-                      ? 'bg-[var(--primary)]/12 text-[var(--primary)] ring-1 ring-[var(--primary)]/35 hover:bg-[var(--primary)]/20'
-                      : 'bg-[var(--surface-low)] text-[var(--on-surface)] hover:bg-[var(--surface-container)]'
+                      ? 'bg-[var(--accent-soft)] text-[var(--on-surface)]'
+                      : 'bg-[var(--surface-low)] text-[var(--on-surface)]'
                   }`}
                 >
-                  <span className="relative flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-[var(--surface-card)] text-[var(--primary)] shadow-xs">
+                  <span className="relative flex h-11 w-11 shrink-0 items-center justify-center rounded-[14px] bg-[var(--accent-soft)] text-[var(--accent)]">
                     <RotateCw
-                      className={`h-[18px] w-[18px] ${
+                      className={`h-5 w-5 ${
                         isCheckingUpdate || isApplyingUpdate || updateAvailable ? 'animate-spin' : ''
                       }`}
+                      strokeWidth={1.9}
                     />
                     {updateAvailable && (
                       <span
-                        className="absolute -top-0.5 -right-0.5 h-2.5 w-2.5 rounded-full bg-[var(--accent)] ring-2 ring-[var(--surface-card)]"
+                        className="absolute -top-0.5 -right-0.5 h-2.5 w-2.5 rounded-full bg-[var(--status-red)] ring-2 ring-[var(--surface-card)]"
                         aria-hidden="true"
                       />
                     )}
                   </span>
                   <div className="flex-1 text-right">
-                    <p className="text-sm font-bold leading-snug">تحديث التطبيق</p>
-                    <p className="text-[11px] font-normal text-[var(--on-surface-variant)]">
+                    <p className="text-[13px] font-black leading-snug">تحديث التطبيق</p>
+                    <p className="text-[11px] text-[var(--on-surface-variant)]">
                       {updateAvailable ? 'يتوفر إصدار جديد' : 'فحص وجود تحديث جديد'}
                     </p>
                   </div>
@@ -1372,14 +1544,48 @@ export default function App() {
           </div>
         )}
 
-        {/* Main workspace */}
-        <main className="mx-auto w-full max-w-6xl flex-1 space-y-6 px-4 py-5 lg:px-6 lg:py-7">
-          {/* Sub-header with real status text & search */}
-          {showSearchBar && (
-            <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+        {/* Main Workspace — constrained to 560px with 18px horizontal padding */}
+        <main className="mx-auto w-full max-w-[560px] flex-1 space-y-4 px-[18px] pt-1 pb-6">
+          {/* Unobtrusive Connectivity & Sync Status Capsule */}
+          <div className="no-print flex justify-center">
+            <div
+              role="status"
+              aria-live="polite"
+              className={`inline-flex max-w-full items-center gap-1.5 rounded-full px-3 py-1 text-[11px] font-bold shadow-xs transition-colors ${
+                isSyncing
+                  ? 'bg-[#E3EDF8] text-[#2B6CB0]'
+                  : !isOnline
+                    ? 'bg-[#FBF0D7] text-[#B97D10]'
+                    : 'bg-[#DFF3E4] text-[#1C7A3D]'
+              }`}
+            >
+              {isSyncing ? (
+                <RefreshCw className="h-3.5 w-3.5 shrink-0 animate-spin" strokeWidth={2.1} />
+              ) : !isOnline ? (
+                <WifiOff className="h-3.5 w-3.5 shrink-0" strokeWidth={2.1} />
+              ) : (
+                <Wifi className="h-3.5 w-3.5 shrink-0" strokeWidth={2.1} />
+              )}
+              <span className="truncate">
+                {isSyncing
+                  ? 'جارٍ المزامنة...'
+                  : !isOnline
+                    ? 'وضع بدون إنترنت (تُحفَظ البيانات محلياً)'
+                    : 'متصل بالإنترنت'}
+              </span>
+              {!isSyncing && pendingCount > 0 && (
+                <span className="font-mono-nums shrink-0 rounded-full bg-black/10 px-1.5 py-0.5 text-[10px] font-black leading-none">
+                  بانتظار المزامنة: {pendingCount}
+                </span>
+              )}
+            </div>
+          </div>
+
+          {/* Sub-header for non-home views */}
+          {showSearchBar && activeTab !== 'home' && (
+            <div className="klt-fade-up space-y-3">
               <div>
-                <h1 className="text-xl font-extrabold text-[var(--on-surface)] lg:text-2xl">
-                  {activeTab === 'home' && 'مكتبة كلمات'}
+                <h1 className="text-[24px] font-black leading-tight text-[var(--on-surface)]">
                   {activeTab === 'files' && 'جميع الملفات'}
                   {activeTab === 'research' && 'البحوث الجامعية'}
                   {activeTab === 'exams' && 'نماذج الامتحانات'}
@@ -1390,26 +1596,34 @@ export default function App() {
                 </p>
               </div>
 
-              <div className="relative w-full sm:max-w-sm">
-                <Search className="pointer-events-none absolute right-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-[var(--on-surface-variant)]" />
+              {/* Capsule white search with dark #10201C circular icon button */}
+              <div className="klt-soft-shadow flex items-center gap-2 rounded-full bg-[var(--surface-card)] py-1.5 pr-4 pl-1.5">
                 <input
                   type="search"
                   value={searchQuery}
                   onChange={(e) => setSearchQuery(e.target.value)}
                   placeholder={
                     activeTab === 'research'
-                      ? 'ابحث في البحوث أو الفصول أو الباحث...'
-                      : 'ابحث عن امتحان، سجل، بحث، أو ملزمة...'
+                      ? 'ابحث في البحوث أو الباحث...'
+                      : 'ابحث عن امتحان، سجل، أو ملزمة...'
                   }
-                  className="w-full rounded-xl border border-[var(--outline-variant)] bg-[var(--surface-card)] py-2.5 pr-10 pl-3.5 text-sm outline-none transition-colors focus:border-[var(--primary)]"
+                  className="min-w-0 flex-1 bg-transparent text-sm text-[var(--on-surface)] outline-none placeholder:text-[var(--on-surface-variant)]"
                 />
+                <span
+                  className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-[#10201C] text-white"
+                  aria-hidden="true"
+                >
+                  <Search className="h-4 w-4" strokeWidth={1.9} />
+                </span>
               </div>
             </div>
           )}
 
           {activeTab === 'settings' && !editingResearch && !editingExamDoc && (
-            <div>
-              <h1 className="text-xl font-extrabold text-[var(--on-surface)] lg:text-2xl">الإعدادات والمزامنة</h1>
+            <div className="klt-fade-up">
+              <h1 className="text-[24px] font-black leading-tight text-[var(--on-surface)]">
+                الإعدادات والمزامنة
+              </h1>
               <p className="mt-0.5 text-xs text-[var(--on-surface-variant)]">
                 حالة التخزين: {statusText}
               </p>
@@ -1433,7 +1647,7 @@ export default function App() {
             />
           )}
 
-          {/* VIEW 1: Home (Ordered Sections) */}
+          {/* VIEW 1: Home */}
           {!editingExamDoc && activeTab === 'home' && (() => {
             const q = searchQuery.trim().toLowerCase();
             const matchDoc = (d: StudyDocument) =>
@@ -1452,63 +1666,85 @@ export default function App() {
               return a.updatedAt - b.updatedAt;
             });
 
+            // Real readiness / sync progress percentage for the hero ring
+            const totalItems = documents.length + researches.length;
+            const syncedItems =
+              documents.filter((d) => d.syncStatus === 'synced').length +
+              researches.filter((r) => r.syncStatus === 'synced').length;
+            const ringPct =
+              totalItems === 0
+                ? 100
+                : googleUser && accountsGranted
+                  ? Math.round((syncedItems / totalItems) * 100)
+                  : 100;
+            const ringRadius = 32;
+            const ringCirc = 2 * Math.PI * ringRadius;
+            const ringOffset = ringCirc - (ringPct / 100) * ringCirc;
+
             const renderDocCard = (doc: StudyDocument) => (
               <article
                 key={doc.id}
-                className="relative flex flex-col justify-between gap-3 rounded-xl bg-[var(--surface-low)] p-4 transition-colors hover:bg-[var(--surface-variant)]/50"
+                className="klt-card klt-press rounded-[24px] p-3.5"
               >
-                <button
-                  type="button"
-                  onClick={() => openEditDocModal(doc, true)}
-                  title="تعديل"
-                  aria-label={`تعديل ${doc.title}`}
-                  className="absolute top-3 left-3 inline-flex h-8 w-8 items-center justify-center rounded-full border border-[var(--outline-variant)] bg-[var(--surface-card)] text-[var(--primary)] shadow-sm transition-colors hover:bg-[var(--primary)] hover:text-[var(--on-primary)]"
-                >
-                  <Pencil className="h-3.5 w-3.5" />
-                </button>
-                <button
-                  type="button"
-                  onClick={() => openEditDocModal(doc, false)}
-                  className="flex items-start gap-3 pl-9 text-right"
-                >
-                  <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-[var(--surface-variant)] text-[var(--primary)]">
-                    <FileText className="h-5 w-5" />
-                  </span>
-                  <div className="min-w-0 flex-1">
-                    <h3 className="line-clamp-2 text-sm font-bold leading-snug text-[var(--on-surface)]">
-                      {doc.title}
-                    </h3>
-                    <p className="mt-1 text-xs text-[var(--on-surface-variant)]">
-                      {formatDateAr(doc.updatedAt)} · <span className="font-mono-nums">{doc.typeLabel}</span> ·{' '}
-                      {doc.syncStatus === 'synced' ? 'متزامن' : 'محلي'}
-                    </p>
+                <div className="flex items-start gap-3">
+                  <button
+                    type="button"
+                    onClick={() => openEditDocModal(doc, false)}
+                    className="flex min-w-0 flex-1 items-start gap-3 text-right"
+                  >
+                    <span className="flex h-12 w-12 shrink-0 items-center justify-center rounded-[16px] bg-[var(--status-blue-bg)] text-[var(--status-blue)]">
+                      <FileText className="h-5 w-5" strokeWidth={1.9} />
+                    </span>
+                    <div className="min-w-0 flex-1">
+                      <h3 className="line-clamp-1 text-sm font-black leading-snug text-[var(--on-surface)]">
+                        {doc.title}
+                      </h3>
+                      <p className="mt-0.5 text-[11px] text-[var(--on-surface-variant)]">
+                        {formatDateAr(doc.updatedAt)} · <span className="font-mono-nums">{doc.typeLabel}</span>
+                      </p>
+                      <div className="mt-1.5 flex flex-wrap items-center gap-1.5">
+                        <span
+                          className={`inline-flex items-center rounded-full px-2.5 py-0.5 text-[10px] font-bold ${
+                            doc.syncStatus === 'synced'
+                              ? 'bg-[var(--status-green-bg)] text-[var(--status-green)]'
+                              : 'bg-[var(--status-blue-bg)] text-[var(--status-blue)]'
+                          }`}
+                        >
+                          {doc.syncStatus === 'synced' ? 'متزامن' : 'محلي'}
+                        </span>
+                      </div>
+                    </div>
+                  </button>
+
+                  <div className="flex shrink-0 flex-col items-end gap-1.5">
+                    <button
+                      type="button"
+                      onClick={() => openEditDocModal(doc, true)}
+                      className="klt-press rounded-full bg-[var(--primary-soft)] px-3 py-1.5 text-[11px] font-black text-[var(--primary)]"
+                    >
+                      تعديل
+                    </button>
+                    <div className="flex items-center gap-1">
+                      <button
+                        type="button"
+                        onClick={() => handleQuickPrintDoc(doc)}
+                        title="طباعة / PDF"
+                        aria-label={`طباعة ${doc.title}`}
+                        className="klt-press inline-flex h-7 w-7 items-center justify-center rounded-full bg-[var(--surface-low)] text-[var(--on-surface-variant)]"
+                      >
+                        <Printer className="h-3.5 w-3.5" strokeWidth={1.9} />
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setViewerTarget({ kind: 'document', doc })}
+                        title="معاينة A4"
+                        aria-label={`معاينة ${doc.title}`}
+                        className="klt-press inline-flex h-7 w-7 items-center justify-center rounded-full bg-[var(--surface-low)] text-[var(--on-surface-variant)]"
+                      >
+                        <Eye className="h-3.5 w-3.5" strokeWidth={1.9} />
+                      </button>
+                    </div>
                   </div>
-                </button>
-                <div className="flex flex-wrap items-center justify-end gap-1.5 border-t border-[var(--outline-subtle)] pt-3">
-                  <button
-                    type="button"
-                    onClick={() => handleQuickPrintDoc(doc)}
-                    className="inline-flex min-h-[34px] items-center gap-1 rounded-lg bg-[var(--surface-card)] px-2.5 text-xs font-bold whitespace-nowrap hover:bg-[var(--surface-variant)]"
-                    title="طباعة / PDF"
-                  >
-                    <Printer className="h-3.5 w-3.5" />
-                    <span>طباعة</span>
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setViewerTarget({ kind: 'document', doc })}
-                    className="inline-flex min-h-[34px] items-center gap-1 rounded-lg bg-[var(--surface-card)] px-2.5 text-xs font-bold whitespace-nowrap hover:bg-[var(--surface-variant)]"
-                  >
-                    <Eye className="h-3.5 w-3.5" />
-                    <span>A4</span>
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => openEditDocModal(doc)}
-                    className="inline-flex min-h-[34px] items-center rounded-lg bg-[var(--surface-card)] px-2.5 text-xs font-bold whitespace-nowrap hover:bg-[var(--surface-variant)]"
-                  >
-                    تعديل
-                  </button>
                 </div>
               </article>
             );
@@ -1522,95 +1758,221 @@ export default function App() {
             const notesOpen = isOpen('notes', noteDocs.length);
 
             return (
-              <div className="space-y-3.5">
-                {/* القسم الأول: كتابة الأسئلة */}
-                <section
-                  className={`overflow-hidden rounded-2xl border bg-[var(--surface-card)] transition-colors ${
-                    examsOpen ? 'border-[var(--primary)]/50' : 'border-[var(--outline-variant)] hover:border-[var(--primary)]/60'
-                  }`}
-                >
-                  <button
-                    type="button"
-                    aria-expanded={examsOpen}
-                    onClick={() => toggleHomeSection('exams')}
-                    className="flex w-full items-center justify-between gap-3 p-4 text-right sm:p-5"
-                  >
-                    <div className="flex min-w-0 items-center gap-3.5">
-                      <span className="flex h-12 w-12 shrink-0 items-center justify-center rounded-xl bg-[var(--primary)] text-[var(--on-primary)]">
-                        <PenLine className="h-6 w-6" />
-                      </span>
-                      <div className="min-w-0">
-                        <h2 className="text-base font-extrabold text-[var(--on-surface)] lg:text-lg">
-                          1. كتابة الأسئلة والامتحانات
-                        </h2>
-                        <p className="mt-0.5 text-xs text-[var(--on-surface-variant)]">
-                          إعداد نماذج أسئلة امتحانات جاهزة للطباعة على ورق A4 ·{' '}
-                          <span className="font-mono-nums">{examDocs.length}</span> نماذج
-                        </p>
-                      </div>
+              <div className="klt-fade-up space-y-4">
+                {/* HERO GLASS CARD — Turquoise Gradient + Warm Top Glow + Glass Corner Circle + Progress Ring */}
+                <section className="klt-grad-primary klt-hero-glow relative overflow-hidden rounded-[32px] p-5 text-white shadow-[0_14px_34px_rgba(6,63,53,0.22)]">
+                  <div className="relative z-10 flex items-center justify-between gap-4">
+                    <div className="min-w-0 flex-1">
+                      <h1 className="text-[22px] font-black leading-tight">
+                        مكتبة كلمات
+                      </h1>
+                      <p className="mt-1.5 text-xs leading-relaxed text-white/80">
+                        <span className="font-mono-nums font-bold text-white">{documents.length}</span> ملفات ·{' '}
+                        <span className="font-mono-nums font-bold text-white">{researches.length}</span> بحوث جامعية
+                      </p>
+                      <p className="mt-1 text-[11px] font-medium text-white/75">
+                        {googleUser && accountsGranted
+                          ? pendingCount > 0
+                            ? `${pendingCount} عناصر بانتظار المزامنة السحابية`
+                            : 'جميع ملفاتك متزامنة وآمنة'
+                          : 'محفوظة محلياً وجاهزة دون إنترنت'}
+                      </p>
                     </div>
-                    <ChevronDown
-                      className={`h-5 w-5 shrink-0 text-[var(--on-surface-variant)] transition-transform duration-200 ${
-                        examsOpen ? 'rotate-180 text-[var(--primary)]' : ''
-                      }`}
-                    />
-                  </button>
 
-                  {examsOpen && (
-                    <div className="space-y-4 border-t border-[var(--outline-subtle)] p-4 sm:p-5">
+                    {/* Circular Progress Ring */}
+                    <div className="relative flex h-[84px] w-[84px] shrink-0 items-center justify-center">
+                      <svg className="h-full w-full -rotate-90" viewBox="0 0 84 84" aria-hidden="true">
+                        <circle
+                          cx="42"
+                          cy="42"
+                          r={ringRadius}
+                          fill="none"
+                          stroke="rgba(255,255,255,0.22)"
+                          strokeWidth="10"
+                        />
+                        <circle
+                          cx="42"
+                          cy="42"
+                          r={ringRadius}
+                          fill="none"
+                          stroke="#FFFFFF"
+                          strokeWidth="10"
+                          strokeLinecap="round"
+                          strokeDasharray={ringCirc}
+                          strokeDashoffset={ringOffset}
+                          className="transition-all duration-500"
+                        />
+                      </svg>
+                      <span className="font-mono-nums absolute text-base font-black text-white">
+                        {ringPct}%
+                      </span>
+                    </div>
+                  </div>
+
+                  {/* Capsule Search Bar placed inside the Hero card below the progress ring */}
+                  <div className="relative z-10 mt-4 flex items-center gap-2 rounded-full bg-white py-1.5 pr-4 pl-1.5 shadow-[0_6px_20px_rgba(6,22,19,0.16)]">
+                    <input
+                      type="search"
+                      value={searchQuery}
+                      onChange={(e) => setSearchQuery(e.target.value)}
+                      placeholder="ابحث عن امتحان، سجل، بحث، أو ملزمة..."
+                      className="min-w-0 flex-1 bg-transparent text-sm text-[#10201C] outline-none placeholder:text-[#6B7A74]"
+                    />
+                    <span
+                      className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-[#10201C] text-white"
+                      aria-hidden="true"
+                    >
+                      <Search className="h-4 w-4" strokeWidth={1.9} />
+                    </span>
+                  </div>
+                </section>
+
+                {/* 4 HORIZONTAL ICON CARDS — matching icons instead of numbers, directly opening their panels below */}
+                <section className="grid grid-cols-4 gap-2" aria-label="الأقسام الرئيسية">
+                  {([
+                    {
+                      key: 'exams' as const,
+                      label: 'الأسئلة',
+                      icon: PenLine,
+                      iconBg: 'bg-[var(--status-blue-bg)] text-[var(--status-blue)]',
+                      isOpen: examsOpen,
+                    },
+                    {
+                      key: 'grades' as const,
+                      label: 'السجلات',
+                      icon: ClipboardList,
+                      iconBg: 'bg-[var(--status-green-bg)] text-[var(--status-green)]',
+                      isOpen: gradesOpen,
+                    },
+                    {
+                      key: 'notes' as const,
+                      label: 'الملازم',
+                      icon: BookOpen,
+                      iconBg: 'bg-[var(--status-amber-bg)] text-[var(--status-amber)]',
+                      isOpen: notesOpen,
+                    },
+                    {
+                      key: 'research' as const,
+                      label: 'البحوث',
+                      icon: GraduationCap,
+                      iconBg: 'bg-[var(--accent-soft)] text-[var(--accent)]',
+                      isOpen: researchOpen,
+                    },
+                  ]).map((item) => {
+                    const Icon = item.icon;
+                    return (
+                      <button
+                        key={item.key}
+                        type="button"
+                        aria-expanded={item.isOpen}
+                        onClick={() => toggleHorizontalSection(item.key)}
+                        className={`klt-press flex flex-col items-center gap-2 rounded-[22px] px-1.5 py-3 text-center transition-all ${
+                          item.isOpen
+                            ? 'klt-grad-primary text-white shadow-[0_10px_24px_rgba(11,107,91,0.28)]'
+                            : 'klt-card text-[var(--on-surface)]'
+                        }`}
+                      >
+                        <span
+                          className={`flex h-11 w-11 items-center justify-center rounded-[14px] transition-colors ${
+                            item.isOpen ? 'bg-white/20 text-white' : item.iconBg
+                          }`}
+                          aria-hidden="true"
+                        >
+                          <Icon className="h-5 w-5" strokeWidth={1.9} />
+                        </span>
+                        <span
+                          className={`text-[11px] font-black whitespace-nowrap ${
+                            item.isOpen ? 'text-white' : 'text-[var(--on-surface)]'
+                          }`}
+                        >
+                          {item.label}
+                        </span>
+                      </button>
+                    );
+                  })}
+                </section>
+
+                {/* Active Panel moved from the matching vertical icon */}
+                {examsOpen && (
+                  <section className="klt-card klt-fade-up overflow-hidden rounded-[24px]">
+                    <div className="flex items-center justify-between gap-3 p-4">
+                      <div className="flex min-w-0 items-center gap-3.5">
+                        <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-[15px] bg-[var(--status-blue-bg)] text-[var(--status-blue)]">
+                          <PenLine className="h-5 w-5" strokeWidth={1.9} />
+                        </span>
+                        <div className="min-w-0">
+                          <h2 className="text-[15px] font-black leading-snug text-[var(--on-surface)]">
+                            كتابة الأسئلة والامتحانات
+                          </h2>
+                          <p className="mt-0.5 text-[11px] text-[var(--on-surface-variant)]">
+                            4 قوالب جاهزة A4 · <span className="font-mono-nums">{examDocs.length}</span> نماذج
+                          </p>
+                        </div>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => toggleHorizontalSection('exams')}
+                        aria-label="إغلاق الأسئلة"
+                        className="klt-press inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-[var(--surface-low)] text-[var(--primary)]"
+                      >
+                        <Minus className="h-4 w-4" strokeWidth={2.2} />
+                      </button>
+                    </div>
+
+                    <div className="space-y-3.5 border-t border-[var(--outline-subtle)] p-4">
                       <div className="flex flex-wrap items-center gap-2">
                         <button
                           type="button"
                           onClick={() => handleOpenNewExamTemplate('arabic', false)}
-                          className="inline-flex min-h-[40px] items-center gap-1.5 rounded-xl bg-[var(--primary)] px-3.5 text-xs font-bold whitespace-nowrap text-[var(--on-primary)] transition-colors hover:bg-[var(--primary-hover)]"
+                          className="klt-btn-primary inline-flex min-h-[40px] items-center gap-1.5 px-4 text-xs font-black whitespace-nowrap"
                         >
-                          <ClipboardList className="h-4 w-4" />
-                          <span>قالب اسئلة جاهزة</span>
+                          <ClipboardList className="h-4 w-4" strokeWidth={1.9} />
+                          <span>قالب أسئلة جاهزة</span>
                         </button>
                         <button
                           type="button"
                           onClick={() => openNewDocModal('أسئلة امتحانات')}
-                          className="inline-flex min-h-[40px] items-center gap-1.5 rounded-xl border border-[var(--outline-variant)] bg-[var(--surface-low)] px-3.5 text-xs font-bold whitespace-nowrap hover:bg-[var(--surface-container)]"
+                          className="klt-btn-secondary inline-flex min-h-[40px] items-center gap-1.5 px-3.5 text-xs font-bold whitespace-nowrap"
                         >
-                          <Plus className="h-4 w-4" />
-                          <span>كتابة أسئلة جديدة</span>
+                          <Plus className="h-4 w-4" strokeWidth={1.9} />
+                          <span>جديدة</span>
                         </button>
                         <button
                           type="button"
                           onClick={() => handleSelectNav('exams')}
-                          className="px-2 text-xs font-bold whitespace-nowrap text-[var(--primary)] underline-offset-4 hover:underline"
+                          className="klt-press rounded-full bg-[var(--primary-soft)] px-3 py-2 text-[11px] font-black text-[var(--primary)] whitespace-nowrap"
                         >
                           عرض القوالب
                         </button>
                       </div>
 
-                      <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2 lg:grid-cols-4">
+                      <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
                         {EXAM_TEMPLATES.map((tpl, idx) => (
                           <article
                             key={tpl.id}
-                            className="relative flex flex-col justify-between gap-2 rounded-xl border border-[var(--outline-variant)] bg-[var(--surface-low)] p-3.5 transition-colors hover:border-[var(--primary)]"
+                            className="relative flex flex-col justify-between gap-2 rounded-[20px] bg-[var(--surface-low)] p-3.5"
                           >
                             <button
                               type="button"
                               onClick={() => handleOpenNewExamTemplate(tpl.id, true)}
                               title={`تعديل ${tpl.name}`}
                               aria-label={`تعديل ${tpl.name}`}
-                              className="absolute top-2.5 left-2.5 inline-flex h-8 w-8 items-center justify-center rounded-full border border-[var(--outline-variant)] bg-[var(--surface-card)] text-[var(--primary)] shadow-sm transition-colors hover:bg-[var(--primary)] hover:text-[var(--on-primary)]"
+                              className="klt-icon-btn absolute top-2.5 left-2.5 inline-flex h-8 w-8 items-center justify-center text-[var(--primary)]"
                             >
-                              <Pencil className="h-3.5 w-3.5" />
+                              <Pencil className="h-3.5 w-3.5" strokeWidth={1.9} />
                             </button>
                             <button
                               type="button"
                               onClick={() => handleOpenNewExamTemplate(tpl.id, false)}
                               className="pl-9 text-right"
                             >
-                              <h3 className="text-xs font-extrabold text-[var(--on-surface)] sm:text-sm">
+                              <h3 className="text-xs font-black text-[var(--on-surface)]">
                                 {idx + 1}. {tpl.name}
                               </h3>
                               <p className="mt-1 line-clamp-2 text-[11px] leading-relaxed text-[var(--on-surface-variant)]">
                                 {tpl.description}
                               </p>
-                              <span className="mt-2 inline-block text-[11px] font-bold text-[var(--primary)]">
+                              <span className="mt-2 inline-block rounded-full bg-[var(--primary-soft)] px-2 py-0.5 text-[10px] font-bold text-[var(--primary)]">
                                 {tpl.badge}
                               </span>
                             </button>
@@ -1619,114 +1981,93 @@ export default function App() {
                       </div>
 
                       {examDocs.length === 0 ? (
-                        <div className="rounded-xl bg-[var(--surface-low)] px-4 py-6 text-center text-xs text-[var(--on-surface-variant)]">
-                          لا توجد نماذج أسئلة مطابقة. اضغط «قالب اسئلة جاهزة» لإنشاء ورقة امتحان عراقية كاملة.
+                        <div className="rounded-[20px] bg-[var(--surface-low)] px-4 py-5 text-center text-xs text-[var(--on-surface-variant)]">
+                          لا توجد نماذج أسئلة مطابقة. اضغط «قالب أسئلة جاهزة» لإنشاء ورقة امتحان كاملة.
                         </div>
                       ) : (
-                        <div className="grid grid-cols-1 gap-3 md:grid-cols-2 lg:grid-cols-3">
+                        <div className="space-y-2.5">
                           {examDocs.slice(0, 6).map(renderDocCard)}
                         </div>
                       )}
                     </div>
-                  )}
-                </section>
+                  </section>
+                )}
 
-                {/* القسم الثاني: سجلات الطلاب والدرجات */}
-                <section
-                  className={`overflow-hidden rounded-2xl border bg-[var(--surface-card)] transition-colors ${
-                    gradesOpen ? 'border-[var(--primary)]/50' : 'border-[var(--outline-variant)] hover:border-[var(--primary)]/60'
-                  }`}
-                >
-                  <button
-                    type="button"
-                    aria-expanded={gradesOpen}
-                    onClick={() => toggleHomeSection('grades')}
-                    className="flex w-full items-center justify-between gap-3 p-4 text-right sm:p-5"
-                  >
-                    <div className="flex min-w-0 items-center gap-3.5">
-                      <span className="flex h-12 w-12 shrink-0 items-center justify-center rounded-xl bg-[var(--secondary-container)] text-[var(--on-secondary-container)]">
-                        <ClipboardList className="h-6 w-6" />
-                      </span>
-                      <div className="min-w-0">
-                        <h2 className="text-base font-extrabold text-[var(--on-surface)] lg:text-lg">
-                          2. سجلات الطلاب والدرجات
-                        </h2>
-                        <p className="mt-0.5 text-xs text-[var(--on-surface-variant)]">
-                          الحضور والشعب والدرجات · <span className="font-mono-nums">{gradeDocs.length}</span> ملفات
-                        </p>
+                {gradesOpen && (
+                  <section className="klt-card klt-fade-up overflow-hidden rounded-[24px]">
+                    <div className="flex items-center justify-between gap-3 p-4">
+                      <div className="flex min-w-0 items-center gap-3.5">
+                        <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-[15px] bg-[var(--status-green-bg)] text-[var(--status-green)]">
+                          <ClipboardList className="h-5 w-5" strokeWidth={1.9} />
+                        </span>
+                        <div className="min-w-0">
+                          <h2 className="text-[15px] font-black leading-snug text-[var(--on-surface)]">
+                            سجلات الطلاب والدرجات
+                          </h2>
+                          <p className="mt-0.5 text-[11px] text-[var(--on-surface-variant)]">
+                            الحضور والشعب · <span className="font-mono-nums">{gradeDocs.length}</span> ملفات
+                          </p>
+                        </div>
                       </div>
+                      <button
+                        type="button"
+                        onClick={() => toggleHorizontalSection('grades')}
+                        aria-label="إغلاق السجلات"
+                        className="klt-press inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-[var(--surface-low)] text-[var(--primary)]"
+                      >
+                        <Minus className="h-4 w-4" strokeWidth={2.2} />
+                      </button>
                     </div>
-                    <ChevronDown
-                      className={`h-5 w-5 shrink-0 text-[var(--on-surface-variant)] transition-transform duration-200 ${
-                        gradesOpen ? 'rotate-180 text-[var(--primary)]' : ''
-                      }`}
-                    />
-                  </button>
-
-                  {gradesOpen && (
-                    <div className="border-t border-[var(--outline-subtle)] p-3 sm:p-4">
+                    <div className="border-t border-[var(--outline-subtle)] p-3">
                       <AttendanceRegister onNotify={showToast} />
                     </div>
-                  )}
-                </section>
+                  </section>
+                )}
 
-                {/* القسم الثالث: الملازم والمذكرات */}
-                <section
-                  className={`rounded-2xl border bg-[var(--surface-card)] transition-colors ${
-                    notesOpen
-                      ? 'overflow-visible border-[var(--primary)]/50'
-                      : 'overflow-hidden border-[var(--outline-variant)] hover:border-[var(--primary)]/60'
-                  }`}
-                >
-                  <button
-                    type="button"
-                    aria-expanded={notesOpen}
-                    onClick={() => toggleHomeSection('notes')}
-                    className="flex w-full items-center justify-between gap-3 p-4 text-right sm:p-5"
-                  >
-                    <div className="flex min-w-0 items-center gap-3.5">
-                      <span className="flex h-12 w-12 shrink-0 items-center justify-center rounded-xl bg-[var(--surface-variant)] text-[var(--primary)]">
-                        <BookOpen className="h-6 w-6" />
-                      </span>
-                      <div className="min-w-0">
-                        <h2 className="text-base font-extrabold text-[var(--on-surface)] lg:text-lg">
-                          3. الملازم والمذكرات
-                        </h2>
-                        <p className="mt-0.5 text-xs text-[var(--on-surface-variant)]">
-                          <span className="font-mono-nums">{noteDocs.length}</span> ملزمة
-                        </p>
+                {notesOpen && (
+                  <section className="klt-card klt-fade-up overflow-visible rounded-[24px]">
+                    <div className="flex items-center justify-between gap-3 p-4">
+                      <div className="flex min-w-0 items-center gap-3.5">
+                        <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-[15px] bg-[var(--status-amber-bg)] text-[var(--status-amber)]">
+                          <BookOpen className="h-5 w-5" strokeWidth={1.9} />
+                        </span>
+                        <div className="min-w-0">
+                          <h2 className="text-[15px] font-black leading-snug text-[var(--on-surface)]">
+                            الملازم والمذكرات
+                          </h2>
+                          <p className="mt-0.5 text-[11px] text-[var(--on-surface-variant)]">
+                            <span className="font-mono-nums">{noteDocs.length}</span> ملزمة محفوظة
+                          </p>
+                        </div>
                       </div>
+                      <button
+                        type="button"
+                        onClick={() => toggleHorizontalSection('notes')}
+                        aria-label="إغلاق الملازم"
+                        className="klt-press inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-[var(--surface-low)] text-[var(--primary)]"
+                      >
+                        <Minus className="h-4 w-4" strokeWidth={2.2} />
+                      </button>
                     </div>
-                    <ChevronDown
-                      className={`h-5 w-5 shrink-0 text-[var(--on-surface-variant)] transition-transform duration-200 ${
-                        notesOpen ? 'rotate-180 text-[var(--primary)]' : ''
-                      }`}
-                    />
-                  </button>
 
-                  {notesOpen && (
-                    <div className="space-y-4 border-t border-[var(--outline-subtle)] p-4 sm:p-5">
-                      {/* Only Add Handout button */}
-                      <div>
-                        <button
-                          type="button"
-                          onClick={() => setHandoutUploadOpen(true)}
-                          className="inline-flex min-h-[42px] items-center gap-2 rounded-xl bg-[var(--primary)] px-4 text-xs font-extrabold whitespace-nowrap text-[var(--on-primary)] shadow-sm transition-colors hover:bg-[var(--primary-hover)]"
-                        >
-                          <Plus className="h-4 w-4" />
-                          <span>إضافة ملزمة</span>
-                        </button>
-                      </div>
+                    <div className="space-y-3.5 border-t border-[var(--outline-subtle)] p-4">
+                      <button
+                        type="button"
+                        onClick={() => setHandoutUploadOpen(true)}
+                        className="klt-btn-primary inline-flex min-h-[44px] w-full items-center justify-center gap-2 px-4 text-xs font-black"
+                      >
+                        <Plus className="h-4 w-4" strokeWidth={1.9} />
+                        <span>إضافة ملزمة</span>
+                      </button>
 
-                      {/* Sequential Numbered Table of Handouts */}
                       {noteDocs.length > 0 && (
-                        <div className="overflow-visible rounded-xl border border-[var(--outline-variant)] bg-[var(--surface-low)]">
+                        <div className="overflow-visible rounded-[20px] bg-[var(--surface-low)]">
                           <table className="w-full border-collapse text-right text-sm">
                             <thead>
-                              <tr className="border-b border-[var(--outline-variant)] bg-[var(--surface-container)]/60 text-xs font-extrabold text-[var(--on-surface-variant)]">
-                                <th className="w-16 px-3 py-2.5 text-center">الرقم</th>
-                                <th className="px-3 py-2.5">عنوان الملزمة</th>
-                                <th className="w-24 px-2 py-2.5 text-center">خيارات</th>
+                              <tr className="border-b border-[var(--outline-subtle)] text-[11px] font-black text-[var(--on-surface-variant)]">
+                                <th className="w-14 px-3 py-2.5 text-center">#</th>
+                                <th className="px-2 py-2.5">عنوان الملزمة</th>
+                                <th className="w-20 px-2 py-2.5 text-center">خيارات</th>
                               </tr>
                             </thead>
                             <tbody className="divide-y divide-[var(--outline-subtle)]">
@@ -1735,20 +2076,15 @@ export default function App() {
                                 const isMenuOpen = noteMenuDocId === doc.id;
                                 const orderedIds = noteDocs.map((d) => d.id);
                                 return (
-                                  <tr
-                                    key={doc.id}
-                                    className={`transition-colors ${
-                                      isMoving ? 'bg-[var(--surface-variant)]/55' : 'hover:bg-[var(--surface-card)]/70'
-                                    }`}
-                                  >
-                                    <td className="px-3 py-3 text-center font-mono-nums text-xs font-extrabold text-[var(--primary)]">
+                                  <tr key={doc.id} className={isMoving ? 'bg-[var(--primary-soft)]/50' : ''}>
+                                    <td className="px-3 py-3 text-center font-mono-nums text-xs font-black text-[var(--primary)]">
                                       {idx + 1}
                                     </td>
-                                    <td className="px-3 py-3">
+                                    <td className="px-2 py-3">
                                       <button
                                         type="button"
                                         onClick={() => void handleOpenHandoutDoc(doc)}
-                                        className="w-full text-right text-xs font-bold text-[var(--on-surface)] hover:text-[var(--primary)] sm:text-sm"
+                                        className="w-full text-right text-xs font-bold text-[var(--on-surface)] hover:text-[var(--primary)]"
                                       >
                                         {doc.title}
                                       </button>
@@ -1761,25 +2097,23 @@ export default function App() {
                                             disabled={idx === 0}
                                             onClick={() => moveNoteInOrder(orderedIds, doc.id, -1)}
                                             aria-label="تحريك لأعلى"
-                                            title="تحريك لأعلى"
-                                            className="inline-flex h-7 w-7 items-center justify-center rounded-lg border border-[var(--outline-variant)] bg-[var(--surface-card)] text-[var(--primary)] disabled:opacity-35"
+                                            className="inline-flex h-7 w-7 items-center justify-center rounded-full bg-[var(--surface-card)] text-[var(--primary)] shadow-xs disabled:opacity-35"
                                           >
-                                            <ArrowUp className="h-3.5 w-3.5" />
+                                            <ArrowUp className="h-3.5 w-3.5" strokeWidth={1.9} />
                                           </button>
                                           <button
                                             type="button"
                                             disabled={idx === noteDocs.length - 1}
                                             onClick={() => moveNoteInOrder(orderedIds, doc.id, 1)}
                                             aria-label="تحريك لأسفل"
-                                            title="تحريك لأسفل"
-                                            className="inline-flex h-7 w-7 items-center justify-center rounded-lg border border-[var(--outline-variant)] bg-[var(--surface-card)] text-[var(--primary)] disabled:opacity-35"
+                                            className="inline-flex h-7 w-7 items-center justify-center rounded-full bg-[var(--surface-card)] text-[var(--primary)] shadow-xs disabled:opacity-35"
                                           >
-                                            <ArrowDown className="h-3.5 w-3.5" />
+                                            <ArrowDown className="h-3.5 w-3.5" strokeWidth={1.9} />
                                           </button>
                                           <button
                                             type="button"
                                             onClick={() => setMovingNoteId(null)}
-                                            className="rounded-lg bg-[var(--primary)] px-2 py-1 text-[10px] font-bold text-[var(--on-primary)]"
+                                            className="klt-grad-primary rounded-full px-2 py-1 text-[10px] font-bold text-white"
                                           >
                                             تم
                                           </button>
@@ -1797,15 +2131,15 @@ export default function App() {
                                             onClick={() =>
                                               setNoteMenuDocId((cur) => (cur === doc.id ? null : doc.id))
                                             }
-                                            className="inline-flex h-8 w-8 items-center justify-center rounded-lg text-[var(--on-surface-variant)] transition-colors hover:bg-[var(--surface-container)] hover:text-[var(--primary)]"
+                                            className="inline-flex h-8 w-8 items-center justify-center rounded-full text-[var(--on-surface-variant)] hover:bg-[var(--surface-card)]"
                                           >
-                                            <MoreVertical className="h-4 w-4" />
+                                            <MoreVertical className="h-4 w-4" strokeWidth={1.9} />
                                           </button>
 
                                           {isMenuOpen && (
                                             <div
                                               role="menu"
-                                              className="absolute left-0 top-9 z-30 w-36 overflow-hidden rounded-xl border border-[var(--outline-variant)] bg-[var(--surface-card)] py-1 text-right shadow-xl"
+                                              className="klt-card absolute left-0 top-9 z-30 w-36 overflow-hidden rounded-[18px] py-1 text-right"
                                             >
                                               <button
                                                 type="button"
@@ -1814,12 +2148,11 @@ export default function App() {
                                                   setNoteMenuDocId(null);
                                                   void handleSaveHandoutDoc(doc);
                                                 }}
-                                                className="flex w-full items-center gap-2.5 px-3 py-2 text-xs font-bold text-[var(--on-surface)] transition-colors hover:bg-[var(--surface-low)]"
+                                                className="flex w-full items-center gap-2.5 px-3 py-2 text-xs font-bold text-[var(--on-surface)] hover:bg-[var(--surface-low)]"
                                               >
-                                                <Save className="h-3.5 w-3.5 text-[var(--primary)]" />
+                                                <Save className="h-3.5 w-3.5 text-[var(--primary)]" strokeWidth={1.9} />
                                                 <span>حفظ</span>
                                               </button>
-
                                               <button
                                                 type="button"
                                                 role="menuitem"
@@ -1827,12 +2160,11 @@ export default function App() {
                                                   setNoteMenuDocId(null);
                                                   void handleDeleteDoc(doc.id);
                                                 }}
-                                                className="flex w-full items-center gap-2.5 px-3 py-2 text-xs font-bold text-[#b3261e] transition-colors hover:bg-[var(--error-container)]/50 dark:text-[#f59c98]"
+                                                className="flex w-full items-center gap-2.5 px-3 py-2 text-xs font-bold text-[var(--status-red)] hover:bg-[var(--status-red-bg)]"
                                               >
-                                                <Trash2 className="h-3.5 w-3.5" />
+                                                <Trash2 className="h-3.5 w-3.5" strokeWidth={1.9} />
                                                 <span>حذف</span>
                                               </button>
-
                                               <button
                                                 type="button"
                                                 role="menuitem"
@@ -1840,9 +2172,9 @@ export default function App() {
                                                   setNoteMenuDocId(null);
                                                   setMovingNoteId(doc.id);
                                                 }}
-                                                className="flex w-full items-center gap-2.5 px-3 py-2 text-xs font-bold text-[var(--on-surface)] transition-colors hover:bg-[var(--surface-low)]"
+                                                className="flex w-full items-center gap-2.5 px-3 py-2 text-xs font-bold text-[var(--on-surface)] hover:bg-[var(--surface-low)]"
                                               >
-                                                <ArrowUpDown className="h-3.5 w-3.5 text-[var(--primary)]" />
+                                                <ArrowUpDown className="h-3.5 w-3.5 text-[var(--primary)]" strokeWidth={1.9} />
                                                 <span>تحريك</span>
                                               </button>
                                             </div>
@@ -1858,140 +2190,39 @@ export default function App() {
                         </div>
                       )}
                     </div>
-                  )}
-                </section>
+                  </section>
+                )}
 
-                {/* القسم الرابع: أدوات PDF */}
-                <section
-                  className={`overflow-hidden rounded-2xl border bg-[var(--surface-card)] transition-colors ${
-                    expandedSections.pdf
-                      ? 'border-[var(--primary)]/50'
-                      : 'border-[var(--outline-variant)] hover:border-[var(--primary)]/60'
-                  }`}
-                >
-                  <button
-                    type="button"
-                    aria-expanded={expandedSections.pdf}
-                    onClick={() => toggleHomeSection('pdf')}
-                    className="flex w-full items-center justify-between gap-3 p-4 text-right sm:p-5"
-                  >
-                    <div className="flex min-w-0 items-center gap-3.5">
-                      <span className="flex h-12 w-12 shrink-0 items-center justify-center rounded-xl bg-[var(--error-container)] text-[var(--on-error-container)]">
-                        <FileType2 className="h-6 w-6" />
-                      </span>
-                      <div className="min-w-0">
-                        <h2 className="text-base font-extrabold text-[var(--on-surface)] lg:text-lg">
-                          4. أدوات PDF
-                        </h2>
-                        <p className="mt-0.5 text-xs text-[var(--on-surface-variant)]">
-                          عرض · تصميم · تحرير ملفات PDF دون إنترنت
-                        </p>
+                {researchOpen && (
+                  <section className="klt-card klt-fade-up overflow-hidden rounded-[24px]">
+                    <div className="flex items-center justify-between gap-3 p-4">
+                      <div className="flex min-w-0 items-center gap-3.5">
+                        <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-[15px] bg-[var(--accent-soft)] text-[var(--accent)]">
+                          <GraduationCap className="h-5 w-5" strokeWidth={1.9} />
+                        </span>
+                        <div className="min-w-0">
+                          <h2 className="text-[15px] font-black leading-snug text-[var(--on-surface)]">
+                            البحوث الجامعية
+                          </h2>
+                          <p className="mt-0.5 text-[11px] text-[var(--on-surface-variant)]">
+                            تنسيق الغلاف والفهرس A4 · <span className="font-mono-nums">{filteredResearches.length}</span> بحث
+                          </p>
+                        </div>
                       </div>
-                    </div>
-                    <ChevronDown
-                      className={`h-5 w-5 shrink-0 text-[var(--on-surface-variant)] transition-transform duration-200 ${
-                        expandedSections.pdf ? 'rotate-180 text-[var(--primary)]' : ''
-                      }`}
-                    />
-                  </button>
-
-                  {expandedSections.pdf && (
-                    <div className="grid grid-cols-3 gap-2 border-t border-[var(--outline-subtle)] p-3 sm:gap-3 sm:p-5">
                       <button
                         type="button"
-                        onClick={() => setPdfToolOpen('view')}
-                        className="flex min-h-[88px] flex-col items-center justify-center gap-2 rounded-xl bg-[var(--surface-low)] px-2 py-3.5 text-center transition-colors hover:bg-[var(--surface-variant)] sm:gap-2.5 sm:px-4 sm:py-5"
+                        onClick={() => toggleHorizontalSection('research')}
+                        aria-label="إغلاق البحوث"
+                        className="klt-press inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-[var(--surface-low)] text-[var(--primary)]"
                       >
-                        <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-2xl bg-[var(--info-container)] text-[var(--on-info-container)] sm:h-12 sm:w-12">
-                          <Eye className="h-5 w-5 sm:h-6 sm:w-6" />
-                        </span>
-                        <div className="min-w-0">
-                          <span className="block whitespace-nowrap text-xs font-extrabold text-[var(--on-surface)] sm:text-sm">
-                            قراءة PDF
-                          </span>
-                          <span className="mt-0.5 hidden text-xs text-[var(--on-surface-variant)] sm:block">
-                            قراءة وبحث واستخراج نص
-                          </span>
-                        </div>
-                      </button>
-
-                      <button
-                        type="button"
-                        onClick={() => setPdfToolOpen('design')}
-                        className="flex min-h-[88px] flex-col items-center justify-center gap-2 rounded-xl bg-[var(--surface-low)] px-2 py-3.5 text-center transition-colors hover:bg-[var(--surface-variant)] sm:gap-2.5 sm:px-4 sm:py-5"
-                      >
-                        <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-2xl bg-[var(--primary)] text-[var(--on-primary)] sm:h-12 sm:w-12">
-                          <Palette className="h-5 w-5 sm:h-6 sm:w-6" />
-                        </span>
-                        <div className="min-w-0">
-                          <span className="block whitespace-nowrap text-xs font-extrabold text-[var(--on-surface)] sm:text-sm">
-                            تصميم PDF
-                          </span>
-                          <span className="mt-0.5 hidden text-xs text-[var(--on-surface-variant)] sm:block">
-                            إنشاء صفحة A4 أنيقة
-                          </span>
-                        </div>
-                      </button>
-
-                      <button
-                        type="button"
-                        onClick={() => setPdfToolOpen('edit')}
-                        className="flex min-h-[88px] flex-col items-center justify-center gap-2 rounded-xl bg-[var(--surface-low)] px-2 py-3.5 text-center transition-colors hover:bg-[var(--surface-variant)] sm:gap-2.5 sm:px-4 sm:py-5"
-                      >
-                        <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-2xl bg-[var(--tertiary-container)] text-[var(--on-tertiary-container)] sm:h-12 sm:w-12">
-                          <FilePenLine className="h-5 w-5 sm:h-6 sm:w-6" />
-                        </span>
-                        <div className="min-w-0">
-                          <span className="block whitespace-nowrap text-xs font-extrabold text-[var(--on-surface)] sm:text-sm">
-                            تحرير PDF
-                          </span>
-                          <span className="mt-0.5 hidden text-xs text-[var(--on-surface-variant)] sm:block">
-                            ترتيب، تدوير، دمج، وحذف
-                          </span>
-                        </div>
+                        <Minus className="h-4 w-4" strokeWidth={2.2} />
                       </button>
                     </div>
-                  )}
-                </section>
 
-                {/* القسم الخامس: البحوث الجامعية */}
-                <section
-                  className={`overflow-hidden rounded-2xl border bg-[var(--surface-card)] transition-colors ${
-                    researchOpen ? 'border-[var(--primary)]/50' : 'border-[var(--outline-variant)] hover:border-[var(--primary)]/60'
-                  }`}
-                >
-                  <button
-                    type="button"
-                    aria-expanded={researchOpen}
-                    onClick={() => toggleHomeSection('research')}
-                    className="flex w-full items-center justify-between gap-3 p-4 text-right sm:p-5"
-                  >
-                    <div className="flex min-w-0 items-center gap-3.5">
-                      <span className="flex h-12 w-12 shrink-0 items-center justify-center rounded-xl bg-[var(--tertiary-container)] text-[var(--on-tertiary-container)]">
-                        <GraduationCap className="h-6 w-6" />
-                      </span>
-                      <div className="min-w-0">
-                        <h2 className="text-base font-extrabold text-[var(--on-surface)] lg:text-lg">
-                          5. البحوث الجامعية
-                        </h2>
-                        <p className="mt-0.5 text-xs text-[var(--on-surface-variant)]">
-                          استيراد Word وتنسيق الغلاف والفهرس على ورق A4 ·{' '}
-                          <span className="font-mono-nums">{filteredResearches.length}</span> بحث
-                        </p>
-                      </div>
-                    </div>
-                    <ChevronDown
-                      className={`h-5 w-5 shrink-0 text-[var(--on-surface-variant)] transition-transform duration-200 ${
-                        researchOpen ? 'rotate-180 text-[var(--primary)]' : ''
-                      }`}
-                    />
-                  </button>
-
-                  {researchOpen && (
-                    <div className="space-y-4 border-t border-[var(--outline-subtle)] p-4 sm:p-5">
+                    <div className="space-y-3 border-t border-[var(--outline-subtle)] p-4">
                       <div className="flex flex-wrap items-center gap-2">
-                        <label className="inline-flex min-h-[40px] cursor-pointer items-center gap-1.5 rounded-xl bg-[var(--primary)] px-3.5 text-xs font-bold whitespace-nowrap text-[var(--on-primary)] transition-colors hover:bg-[var(--primary-hover)]">
-                          <Upload className="h-4 w-4" />
+                        <label className="klt-btn-primary inline-flex min-h-[40px] cursor-pointer items-center gap-1.5 px-4 text-xs font-black whitespace-nowrap">
+                          <Upload className="h-4 w-4" strokeWidth={1.9} />
                           <span>استيراد Word / PDF</span>
                           <input
                             type="file"
@@ -2007,201 +2238,280 @@ export default function App() {
                         <button
                           type="button"
                           onClick={handleCreateResearch}
-                          className="inline-flex min-h-[40px] items-center gap-1.5 rounded-xl border border-[var(--outline-variant)] bg-[var(--surface-low)] px-3.5 text-xs font-bold whitespace-nowrap hover:bg-[var(--surface-container)]"
+                          className="klt-btn-secondary inline-flex min-h-[40px] items-center gap-1.5 px-3.5 text-xs font-bold whitespace-nowrap"
                         >
-                          <Plus className="h-4 w-4" />
+                          <Plus className="h-4 w-4" strokeWidth={1.9} />
                           <span>بحث جديد</span>
                         </button>
                         <button
                           type="button"
                           onClick={() => handleSelectNav('research')}
-                          className="px-2 text-xs font-bold whitespace-nowrap text-[var(--primary)] underline-offset-4 hover:underline"
+                          className="klt-press rounded-full bg-[var(--primary-soft)] px-3 py-2 text-[11px] font-black text-[var(--primary)] whitespace-nowrap"
                         >
                           عرض الكل
                         </button>
                       </div>
 
                       {filteredResearches.length === 0 ? (
-                        <div className="rounded-xl bg-[var(--surface-low)] px-4 py-6 text-center text-xs text-[var(--on-surface-variant)]">
+                        <div className="rounded-[20px] bg-[var(--surface-low)] px-4 py-5 text-center text-xs text-[var(--on-surface-variant)]">
                           لا توجد بحوث جامعية مطابقة حالياً. ارفع ملف Word أو أنشئ بحثاً جديداً.
                         </div>
                       ) : (
-                        <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
+                        <div className="space-y-2.5">
                           {filteredResearches.slice(0, 4).map((res) => (
-                            <article
-                              key={res.id}
-                              className="flex flex-col justify-between gap-3 rounded-xl bg-[var(--surface-low)] p-4 transition-colors hover:bg-[var(--surface-variant)]/50"
-                            >
+                            <article key={res.id} className="klt-press flex items-center justify-between gap-3 rounded-[20px] bg-[var(--surface-low)] p-3">
                               <button
                                 type="button"
                                 onClick={() => {
                                   setActiveTab('research');
                                   setEditingResearch(res);
                                 }}
-                                className="flex items-start gap-3 text-right"
+                                className="flex min-w-0 flex-1 items-center gap-3 text-right"
                               >
-                                <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-[var(--tertiary-container)] text-[var(--on-tertiary-container)]">
-                                  <GraduationCap className="h-5 w-5" />
+                                <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-[14px] bg-[var(--accent-soft)] text-[var(--accent)]">
+                                  <GraduationCap className="h-5 w-5" strokeWidth={1.9} />
                                 </span>
                                 <div className="min-w-0 flex-1">
-                                  <h3 className="line-clamp-2 text-sm font-bold leading-snug">
+                                  <h3 className="line-clamp-1 text-xs font-black text-[var(--on-surface)]">
                                     {res.title}
                                   </h3>
-                                  <p className="mt-1 text-xs text-[var(--on-surface-variant)]">
-                                    {res.author || 'باحث غير محدد'} ·{' '}
-                                    <span className="font-mono-nums">{res.sections.length}</span> فصول ·{' '}
-                                    <span className="font-mono-nums">{estimateResearchPageCount(res)}</span> صفحات A4
+                                  <p className="mt-0.5 text-[11px] text-[var(--on-surface-variant)]">
+                                    {res.author || 'باحث غير محدد'} · <span className="font-mono-nums">{estimateResearchPageCount(res)}</span> ص
                                   </p>
                                 </div>
                               </button>
-                              <div className="flex flex-wrap items-center justify-end gap-1.5 border-t border-[var(--outline-subtle)] pt-2.5">
-                                <button
-                                  type="button"
-                                  onClick={() => handleQuickPrintResearch(res)}
-                                  className="inline-flex min-h-[34px] items-center gap-1 rounded-lg bg-[var(--surface-card)] px-2.5 text-xs font-bold whitespace-nowrap hover:bg-[var(--surface-variant)]"
-                                  title="طباعة / PDF"
-                                >
-                                  <Printer className="h-3.5 w-3.5" />
-                                  <span>طباعة</span>
-                                </button>
-                                <button
-                                  type="button"
-                                  onClick={() => setViewerTarget({ kind: 'research', paper: res })}
-                                  className="inline-flex min-h-[34px] items-center gap-1 rounded-lg bg-[var(--surface-card)] px-3 text-xs font-bold whitespace-nowrap hover:bg-[var(--surface-variant)]"
-                                >
-                                  <Eye className="h-3.5 w-3.5" />
-                                  <span>معاينة A4</span>
-                                </button>
-                                <button
-                                  type="button"
-                                  onClick={() => {
-                                    setActiveTab('research');
-                                    setEditingResearch(res);
-                                  }}
-                                  className="inline-flex min-h-[34px] items-center rounded-lg bg-[var(--primary)] px-3 text-xs font-bold whitespace-nowrap text-[var(--on-primary)]"
-                                >
-                                  تحرير
-                                </button>
-                              </div>
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setActiveTab('research');
+                                  setEditingResearch(res);
+                                }}
+                                className="klt-press shrink-0 rounded-full bg-[var(--primary-soft)] px-3 py-1.5 text-[11px] font-black text-[var(--primary)]"
+                              >
+                                تحرير
+                              </button>
                             </article>
                           ))}
                         </div>
                       )}
                     </div>
-                  )}
-                </section>
+                  </section>
+                )}
 
-                {/* القسم السادس: تنظيم مستمسكات */}
-                <section
-                  className={`overflow-hidden rounded-2xl border bg-[var(--surface-card)] transition-colors ${
-                    expandedSections.idDocs
-                      ? 'border-[var(--primary)]/50'
-                      : 'border-[var(--outline-variant)] hover:border-[var(--primary)]/60'
-                  }`}
-                >
-                  <button
-                    type="button"
-                    aria-expanded={expandedSections.idDocs}
-                    onClick={() => toggleHomeSection('idDocs')}
-                    className="flex w-full items-center justify-between gap-3 p-4 text-right sm:p-5"
-                  >
-                    <div className="flex min-w-0 items-center gap-3.5">
-                      <span className="flex h-12 w-12 shrink-0 items-center justify-center rounded-xl bg-[var(--surface-variant)] text-[var(--primary)]">
-                        <CreditCard className="h-6 w-6" />
-                      </span>
-                      <div className="min-w-0">
-                        <h2 className="text-base font-extrabold text-[var(--on-surface)] lg:text-lg">
-                          6. تنظيم مستمسكات
-                        </h2>
-                        <p className="mt-0.5 text-xs text-[var(--on-surface-variant)]">
-                          تجميع البطاقات والمستمسكات في ورقة A4 جاهزة للطباعة
-                        </p>
+                {/* Remaining Tools — converted to the same horizontal icon card style */}
+                <div className="space-y-3">
+                  <section className="grid grid-cols-2 gap-2.5" aria-label="أدوات إضافية">
+                    {([
+                      {
+                        key: 'pdf' as const,
+                        label: 'أدوات PDF',
+                        icon: FileType2,
+                        iconBg: 'bg-[var(--status-red-bg)] text-[var(--status-red)]',
+                        isOpen: expandedSections.pdf,
+                      },
+                      {
+                        key: 'idDocs' as const,
+                        label: 'تنظيم المستمسكات',
+                        icon: CreditCard,
+                        iconBg: 'bg-[var(--primary-soft)] text-[var(--primary)]',
+                        isOpen: expandedSections.idDocs,
+                      },
+                    ]).map((item) => {
+                      const Icon = item.icon;
+                      return (
+                        <button
+                          key={item.key}
+                          type="button"
+                          aria-expanded={item.isOpen}
+                          onClick={() => toggleHomeSection(item.key)}
+                          className={`klt-press flex flex-col items-center gap-2 rounded-[22px] px-3 py-3.5 text-center transition-all ${
+                            item.isOpen
+                              ? 'klt-grad-primary text-white shadow-[0_10px_24px_rgba(11,107,91,0.28)]'
+                              : 'klt-card text-[var(--on-surface)]'
+                          }`}
+                        >
+                          <span
+                            className={`flex h-11 w-11 items-center justify-center rounded-[14px] transition-colors ${
+                              item.isOpen ? 'bg-white/20 text-white' : item.iconBg
+                            }`}
+                            aria-hidden="true"
+                          >
+                            <Icon className="h-5 w-5" strokeWidth={1.9} />
+                          </span>
+                          <span
+                            className={`text-xs font-black whitespace-nowrap ${
+                              item.isOpen ? 'text-white' : 'text-[var(--on-surface)]'
+                            }`}
+                          >
+                            {item.label}
+                          </span>
+                        </button>
+                      );
+                    })}
+                  </section>
+
+                  {expandedSections.pdf && (
+                    <section className="klt-card klt-fade-up overflow-hidden rounded-[24px]">
+                      <div className="flex items-center justify-between gap-3 p-4">
+                        <div className="flex min-w-0 items-center gap-3.5">
+                          <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-[15px] bg-[var(--status-red-bg)] text-[var(--status-red)]">
+                            <FileType2 className="h-5 w-5" strokeWidth={1.9} />
+                          </span>
+                          <div className="min-w-0">
+                            <h2 className="text-[15px] font-black leading-snug text-[var(--on-surface)]">
+                              أدوات PDF
+                            </h2>
+                            <p className="mt-0.5 text-[11px] text-[var(--on-surface-variant)]">
+                              عرض · تصميم · تحرير دون إنترنت
+                            </p>
+                          </div>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => toggleHomeSection('pdf')}
+                          aria-label="إغلاق أدوات PDF"
+                          className="klt-press inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-[var(--surface-low)] text-[var(--primary)]"
+                        >
+                          <Minus className="h-4 w-4" strokeWidth={2.2} />
+                        </button>
                       </div>
-                    </div>
-                    <ChevronDown
-                      className={`h-5 w-5 shrink-0 text-[var(--on-surface-variant)] transition-transform duration-200 ${
-                        expandedSections.idDocs ? 'rotate-180 text-[var(--primary)]' : ''
-                      }`}
-                    />
-                  </button>
+
+                      <div className="grid grid-cols-3 gap-2 border-t border-[var(--outline-subtle)] p-3.5">
+                        <button
+                          type="button"
+                          onClick={() => setPdfToolOpen('view')}
+                          className="klt-press flex min-h-[90px] flex-col items-center justify-center gap-2 rounded-[20px] bg-[var(--surface-low)] px-2 py-3 text-center"
+                        >
+                          <span className="flex h-11 w-11 items-center justify-center rounded-[16px] bg-[var(--status-blue-bg)] text-[var(--status-blue)]">
+                            <Eye className="h-5 w-5" strokeWidth={1.9} />
+                          </span>
+                          <span className="text-[11px] font-black text-[var(--on-surface)] whitespace-nowrap">
+                            قراءة PDF
+                          </span>
+                        </button>
+
+                        <button
+                          type="button"
+                          onClick={() => setPdfToolOpen('design')}
+                          className="klt-press flex min-h-[90px] flex-col items-center justify-center gap-2 rounded-[20px] bg-[var(--surface-low)] px-2 py-3 text-center"
+                        >
+                          <span className="flex h-11 w-11 items-center justify-center rounded-[16px] bg-[var(--primary-soft)] text-[var(--primary)]">
+                            <Palette className="h-5 w-5" strokeWidth={1.9} />
+                          </span>
+                          <span className="text-[11px] font-black text-[var(--on-surface)] whitespace-nowrap">
+                            تصميم PDF
+                          </span>
+                        </button>
+
+                        <button
+                          type="button"
+                          onClick={() => setPdfToolOpen('edit')}
+                          className="klt-press flex min-h-[90px] flex-col items-center justify-center gap-2 rounded-[20px] bg-[var(--surface-low)] px-2 py-3 text-center"
+                        >
+                          <span className="flex h-11 w-11 items-center justify-center rounded-[16px] bg-[var(--accent-soft)] text-[var(--accent)]">
+                            <FilePenLine className="h-5 w-5" strokeWidth={1.9} />
+                          </span>
+                          <span className="text-[11px] font-black text-[var(--on-surface)] whitespace-nowrap">
+                            تحرير PDF
+                          </span>
+                        </button>
+                      </div>
+                    </section>
+                  )}
 
                   {expandedSections.idDocs && (
-                    <div className="border-t border-[var(--outline-subtle)] p-4 sm:p-5">
-                      <DocumentsOrganizer
-                        cameraGranted={cameraGranted}
-                        onOpenPermissions={() => setPermissionsModalOpen(true)}
-                        onShare={setShareTarget}
-                        onNotify={showToast}
-                      />
-                    </div>
+                    <section className="klt-card klt-fade-up overflow-hidden rounded-[24px]">
+                      <div className="flex items-center justify-between gap-3 p-4">
+                        <div className="flex min-w-0 items-center gap-3.5">
+                          <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-[15px] bg-[var(--primary-soft)] text-[var(--primary)]">
+                            <CreditCard className="h-5 w-5" strokeWidth={1.9} />
+                          </span>
+                          <div className="min-w-0">
+                            <h2 className="text-[15px] font-black leading-snug text-[var(--on-surface)]">
+                              تنظيم المستمسكات
+                            </h2>
+                            <p className="mt-0.5 text-[11px] text-[var(--on-surface-variant)]">
+                              تجميع البطاقات في ورقة A4 للطباعة
+                            </p>
+                          </div>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => toggleHomeSection('idDocs')}
+                          aria-label="إغلاق تنظيم المستمسكات"
+                          className="klt-press inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-[var(--surface-low)] text-[var(--primary)]"
+                        >
+                          <Minus className="h-4 w-4" strokeWidth={2.2} />
+                        </button>
+                      </div>
+
+                      <div className="border-t border-[var(--outline-subtle)] p-4">
+                        <DocumentsOrganizer
+                          cameraGranted={cameraGranted}
+                          onOpenPermissions={() => setPermissionsModalOpen(true)}
+                          onShare={setShareTarget}
+                          onNotify={showToast}
+                        />
+                      </div>
+                    </section>
                   )}
-                </section>
+                </div>
               </div>
             );
           })()}
 
           {/* VIEW 1B: All Files & Exams Tabs */}
           {!editingExamDoc && (activeTab === 'files' || activeTab === 'exams') && (
-            <section className="space-y-4">
+            <section className="klt-fade-up space-y-4">
               {activeTab === 'exams' && (
-                <div className="space-y-4 rounded-2xl border border-[var(--outline-variant)] bg-[var(--surface-card)] p-5">
-                  <div className="flex flex-col justify-between gap-4 sm:flex-row sm:items-center">
-                    <div className="flex items-center gap-3.5">
-                      <span className="flex h-12 w-12 shrink-0 items-center justify-center rounded-xl bg-[var(--primary)] text-[var(--on-primary)]">
-                        <ClipboardList className="h-6 w-6" />
-                      </span>
-                      <div>
-                        <h2 className="text-base font-bold">قوالب كتابة الأسئلة (٤ قوالب)</h2>
-                        <p className="mt-0.5 text-xs text-[var(--on-surface-variant)]">
-                          قوالب امتحانات جاهزة من الترويسة إلى التذييل، مع تصدير ومشاركة بصيغتي Word وPDF.
-                        </p>
-                      </div>
+                <div className="klt-card space-y-4 rounded-[26px] p-4">
+                  <div className="flex items-start gap-3.5">
+                    <span className="flex h-12 w-12 shrink-0 items-center justify-center rounded-[16px] bg-[var(--status-blue-bg)] text-[var(--status-blue)]">
+                      <ClipboardList className="h-[22px] w-[22px]" strokeWidth={1.9} />
+                    </span>
+                    <div className="min-w-0 flex-1">
+                      <h2 className="text-base font-black">قوالب كتابة الأسئلة (٤ قوالب)</h2>
+                      <p className="mt-0.5 text-[11px] leading-relaxed text-[var(--on-surface-variant)]">
+                        قوالب امتحانات جاهزة مع تصدير ومشاركة كملف وورد (.docx) أو PDF.
+                      </p>
                     </div>
-                    <button
-                      type="button"
-                      onClick={() => openNewDocModal('أسئلة امتحانات')}
-                      className="inline-flex min-h-[40px] shrink-0 items-center gap-1.5 rounded-xl border border-[var(--outline-variant)] bg-[var(--surface-low)] px-4 text-xs font-bold whitespace-nowrap hover:bg-[var(--surface-container)]"
-                    >
-                      <Plus className="h-4 w-4" />
-                      <span>أسئلة نصية جديدة</span>
-                    </button>
                   </div>
 
-                  <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
+                  <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
                     {EXAM_TEMPLATES.map((tpl, idx) => (
                       <article
                         key={tpl.id}
-                        className="relative flex flex-col justify-between gap-2.5 rounded-2xl border border-[var(--outline-variant)] bg-[var(--surface-low)] p-4 transition-colors hover:border-[var(--primary)]"
+                        className="relative flex flex-col justify-between gap-2.5 rounded-[20px] bg-[var(--surface-low)] p-3.5"
                       >
                         <button
                           type="button"
                           onClick={() => handleOpenNewExamTemplate(tpl.id, true)}
                           title={`تعديل ${tpl.name}`}
                           aria-label={`تعديل ${tpl.name}`}
-                          className="absolute top-3 left-3 inline-flex h-9 w-9 items-center justify-center rounded-full border border-[var(--outline-variant)] bg-[var(--surface-card)] text-[var(--primary)] shadow-sm transition-transform hover:scale-105 hover:bg-[var(--primary)] hover:text-[var(--on-primary)]"
+                          className="klt-icon-btn absolute top-2.5 left-2.5 inline-flex h-8 w-8 items-center justify-center text-[var(--primary)]"
                         >
-                          <Pencil className="h-4 w-4" />
+                          <Pencil className="h-3.5 w-3.5" strokeWidth={1.9} />
                         </button>
                         <button
                           type="button"
                           onClick={() => handleOpenNewExamTemplate(tpl.id, false)}
-                          className="flex-1 pl-11 text-right"
+                          className="flex-1 pl-9 text-right"
                         >
-                          <h3 className="text-sm font-extrabold text-[var(--on-surface)]">
+                          <h3 className="text-xs font-black text-[var(--on-surface)]">
                             {idx + 1}. {tpl.name}
                           </h3>
-                          <p className="mt-1.5 text-xs leading-relaxed text-[var(--on-surface-variant)]">
+                          <p className="mt-1 text-[11px] leading-relaxed text-[var(--on-surface-variant)]">
                             {tpl.description}
                           </p>
                         </button>
-                        <div className="flex items-center justify-between border-t border-[var(--outline-subtle)] pt-2.5">
-                          <span className="text-[11px] font-bold text-[var(--primary)]">
+                        <div className="flex items-center justify-between pt-1">
+                          <span className="rounded-full bg-[var(--status-blue-bg)] px-2.5 py-0.5 text-[10px] font-bold text-[var(--status-blue)]">
                             {tpl.badge}
                           </span>
                           <button
                             type="button"
                             onClick={() => handleOpenNewExamTemplate(tpl.id, false)}
-                            className="inline-flex min-h-[30px] items-center rounded-lg bg-[var(--primary)] px-3 text-[11px] font-bold text-[var(--on-primary)] hover:bg-[var(--primary-hover)]"
+                            className="klt-press rounded-full bg-[var(--primary-soft)] px-3 py-1 text-[11px] font-black text-[var(--primary)]"
                           >
                             فتح القالب
                           </button>
@@ -2209,41 +2519,41 @@ export default function App() {
                       </article>
                     ))}
                   </div>
+
+                  <button
+                    type="button"
+                    onClick={() => openNewDocModal('أسئلة امتحانات')}
+                    className="klt-btn-primary inline-flex min-h-[44px] w-full items-center justify-center gap-1.5 px-4 text-xs font-black"
+                  >
+                    <Plus className="h-4 w-4" strokeWidth={1.9} />
+                    <span>أسئلة نصية جديدة</span>
+                  </button>
                 </div>
               )}
 
-              <div className="flex flex-wrap items-center justify-between gap-3">
-                <div className="flex items-baseline gap-2.5">
-                  <h2 className="text-base font-bold lg:text-lg">
-                    {activeTab === 'exams' ? 'أسئلة الامتحانات والقوالب المحفوظة' : 'ملفاتي المحفوظة'}
+              <div className="flex items-center justify-between gap-2">
+                <div className="flex items-baseline gap-2">
+                  <h2 className="text-base font-black">
+                    {activeTab === 'exams' ? 'الأسئلة والقوالب المحفوظة' : 'ملفاتي المحفوظة'}
                   </h2>
-                  <span className="font-mono-nums text-xs font-bold text-[var(--on-surface-variant)]">
+                  <span className="rounded-full bg-[var(--primary-soft)] px-2 py-0.5 font-mono-nums text-[11px] font-bold text-[var(--primary)]">
                     {filteredDocuments.length}
                   </span>
                 </div>
 
                 {activeTab !== 'exams' && (
-                  <div className="flex items-center gap-2">
-                    <button
-                      type="button"
-                      onClick={() => setPdfToolOpen('view')}
-                      className="inline-flex min-h-[40px] items-center gap-1.5 rounded-xl border border-[var(--outline-variant)] bg-[var(--surface-low)] px-3.5 text-xs font-bold whitespace-nowrap text-[var(--primary)] hover:bg-[var(--surface-variant)]"
-                    >
-                      <BookOpen className="h-4 w-4" />
-                      <span>قراءة PDF</span>
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => openNewDocModal('ملازم ومذكرات')}
-                      className="inline-flex min-h-[40px] items-center gap-1.5 rounded-xl bg-[var(--primary)] px-4 text-xs font-bold whitespace-nowrap text-[var(--on-primary)] transition-colors hover:bg-[var(--primary-hover)] lg:hidden"
-                    >
-                      <Plus className="h-4 w-4" />
-                      <span>ملف جديد</span>
-                    </button>
-                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setPdfToolOpen('view')}
+                    className="klt-btn-secondary inline-flex min-h-[38px] items-center gap-1.5 px-3.5 text-xs font-bold whitespace-nowrap text-[var(--primary)]"
+                  >
+                    <BookOpen className="h-4 w-4" strokeWidth={1.9} />
+                    <span>قراءة PDF</span>
+                  </button>
                 )}
               </div>
 
+              {/* Capsule Filter Chips */}
               {activeTab !== 'exams' && (
                 <div
                   className="scrollbar-none flex items-center gap-2 overflow-x-auto pb-1"
@@ -2259,10 +2569,10 @@ export default function App() {
                         role="tab"
                         aria-selected={selected}
                         onClick={() => setCategoryFilter(cat)}
-                        className={`min-h-[38px] rounded-lg border px-3.5 text-xs font-bold whitespace-nowrap shrink-0 transition-colors ${
+                        className={`klt-press min-h-[38px] rounded-full px-4 text-xs font-bold whitespace-nowrap shrink-0 ${
                           selected
-                            ? 'border-[var(--primary)] bg-[var(--surface-variant)] text-[var(--primary)]'
-                            : 'border-[var(--outline-variant)] bg-[var(--surface-card)] text-[var(--on-surface-variant)] hover:text-[var(--on-surface)]'
+                            ? 'bg-[var(--primary)] text-white shadow-[0_6px_16px_rgba(11,107,91,0.22)]'
+                            : 'klt-soft-shadow bg-[var(--surface-card)] text-[var(--on-surface-variant)]'
                         }`}
                       >
                         {cat}
@@ -2273,76 +2583,75 @@ export default function App() {
               )}
 
               {filteredDocuments.length === 0 ? (
-                <div className="flex flex-col items-center justify-center rounded-2xl border border-[var(--outline-variant)] bg-[var(--surface-card)] px-6 py-12 text-center">
-                  <FolderOpen className="mb-3 h-9 w-9 text-[var(--on-surface-variant)] opacity-70" />
-                  <p className="text-sm font-bold">لا توجد ملفات مطابقة</p>
+                <div className="klt-card flex flex-col items-center justify-center rounded-[26px] px-6 py-12 text-center">
+                  <span className="mb-3 flex h-12 w-12 items-center justify-center rounded-[16px] bg-[var(--surface-low)] text-[var(--on-surface-variant)]">
+                    <FolderOpen className="h-6 w-6" strokeWidth={1.9} />
+                  </span>
+                  <p className="text-sm font-black">لا توجد ملفات مطابقة</p>
                   <p className="mt-1 text-xs text-[var(--on-surface-variant)]">
-                    جرّب تغيير كلمة البحث أو أضف ملفاً جديداً.
+                    جرّب تغيير كلمة البحث أو اضغط زر الإضافة بالأسفل.
                   </p>
                 </div>
               ) : (
-                <div className="grid grid-cols-1 gap-3.5 md:grid-cols-2 lg:grid-cols-3">
+                <div className="space-y-3">
                   {filteredDocuments.map((doc) => (
-                    <article
-                      key={doc.id}
-                      className="relative flex flex-col justify-between gap-3 rounded-2xl border border-[var(--outline-variant)] bg-[var(--surface-card)] p-4 transition-colors hover:border-[var(--primary)]"
-                    >
-                      <button
-                        type="button"
-                        onClick={() => openEditDocModal(doc, true)}
-                        title="تعديل"
-                        aria-label={`تعديل ${doc.title}`}
-                        className="absolute top-3 left-3 inline-flex h-8 w-8 items-center justify-center rounded-full border border-[var(--outline-variant)] bg-[var(--surface-low)] text-[var(--primary)] shadow-sm transition-colors hover:bg-[var(--primary)] hover:text-[var(--on-primary)]"
-                      >
-                        <Pencil className="h-3.5 w-3.5" />
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => openEditDocModal(doc, false)}
-                        className="flex items-start gap-3 pl-9 text-right"
-                      >
-                        <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-[var(--surface-variant)] text-[var(--primary)]">
-                          <FileText className="h-5 w-5" />
-                        </span>
-                        <div className="min-w-0 flex-1">
-                          <h3 className="line-clamp-2 text-sm font-bold leading-snug text-[var(--on-surface)]">
-                            {doc.title}
-                          </h3>
-                          <p className="mt-1 text-xs text-[var(--on-surface-variant)]">
-                            {doc.category} · <span className="font-mono-nums">{doc.typeLabel}</span>
-                          </p>
-                        </div>
-                      </button>
+                    <article key={doc.id} className="klt-card klt-press rounded-[24px] p-3.5">
+                      <div className="flex items-start gap-3">
+                        <button
+                          type="button"
+                          onClick={() => openEditDocModal(doc, false)}
+                          className="flex min-w-0 flex-1 items-start gap-3 text-right"
+                        >
+                          <span className="flex h-12 w-12 shrink-0 items-center justify-center rounded-[16px] bg-[var(--status-blue-bg)] text-[var(--status-blue)]">
+                            <FileText className="h-5 w-5" strokeWidth={1.9} />
+                          </span>
+                          <div className="min-w-0 flex-1">
+                            <h3 className="line-clamp-1 text-sm font-black leading-snug text-[var(--on-surface)]">
+                              {doc.title}
+                            </h3>
+                            <p className="mt-0.5 text-[11px] text-[var(--on-surface-variant)]">
+                              {doc.category} · <span className="font-mono-nums">{doc.typeLabel}</span> · {formatDateAr(doc.updatedAt)}
+                            </p>
+                            <div className="mt-1.5">
+                              <span
+                                className={`inline-flex rounded-full px-2.5 py-0.5 text-[10px] font-bold ${
+                                  doc.syncStatus === 'synced'
+                                    ? 'bg-[var(--status-green-bg)] text-[var(--status-green)]'
+                                    : 'bg-[var(--status-blue-bg)] text-[var(--status-blue)]'
+                                }`}
+                              >
+                                {doc.syncStatus === 'synced' ? 'متزامن' : 'محلي'}
+                              </span>
+                            </div>
+                          </div>
+                        </button>
 
-                      <div className="flex flex-wrap items-center justify-between gap-2 border-t border-[var(--outline-subtle)] pt-3">
-                        <span className="text-xs text-[var(--on-surface-variant)]">
-                          {formatDateAr(doc.updatedAt)} · {doc.syncStatus === 'synced' ? 'متزامن' : 'محلي'}
-                        </span>
-                        <div className="flex items-center gap-1.5">
+                        <div className="flex shrink-0 flex-col items-end gap-1.5">
                           <button
                             type="button"
-                            onClick={() => handleQuickPrintDoc(doc)}
-                            className="inline-flex min-h-[34px] items-center gap-1 rounded-lg bg-[var(--surface-low)] px-2.5 text-xs font-bold whitespace-nowrap hover:bg-[var(--surface-variant)]"
-                            title="طباعة / PDF"
-                          >
-                            <Printer className="h-3.5 w-3.5" />
-                            <span>طباعة</span>
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => setViewerTarget({ kind: 'document', doc })}
-                            className="inline-flex min-h-[34px] items-center gap-1 rounded-lg bg-[var(--surface-low)] px-2.5 text-xs font-bold whitespace-nowrap hover:bg-[var(--surface-variant)]"
-                          >
-                            <Eye className="h-3.5 w-3.5" />
-                            <span>A4</span>
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => openEditDocModal(doc)}
-                            className="inline-flex min-h-[34px] items-center rounded-lg bg-[var(--surface-low)] px-2.5 text-xs font-bold whitespace-nowrap hover:bg-[var(--surface-variant)]"
+                            onClick={() => openEditDocModal(doc, true)}
+                            className="klt-press rounded-full bg-[var(--primary-soft)] px-3 py-1.5 text-[11px] font-black text-[var(--primary)]"
                           >
                             تعديل
                           </button>
+                          <div className="flex items-center gap-1">
+                            <button
+                              type="button"
+                              onClick={() => handleQuickPrintDoc(doc)}
+                              title="طباعة / PDF"
+                              className="klt-press inline-flex h-7 w-7 items-center justify-center rounded-full bg-[var(--surface-low)] text-[var(--on-surface-variant)]"
+                            >
+                              <Printer className="h-3.5 w-3.5" strokeWidth={1.9} />
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => setViewerTarget({ kind: 'document', doc })}
+                              title="معاينة A4"
+                              className="klt-press inline-flex h-7 w-7 items-center justify-center rounded-full bg-[var(--surface-low)] text-[var(--on-surface-variant)]"
+                            >
+                              <Eye className="h-3.5 w-3.5" strokeWidth={1.9} />
+                            </button>
+                          </div>
                         </div>
                       </div>
                     </article>
@@ -2354,23 +2663,23 @@ export default function App() {
 
           {/* VIEW 2: Research List */}
           {!editingExamDoc && activeTab === 'research' && !editingResearch && (
-            <div className="space-y-5">
-              <section className="flex flex-col justify-between gap-4 rounded-2xl border border-[var(--outline-variant)] bg-[var(--surface-card)] p-5 sm:flex-row sm:items-center">
-                <div className="flex items-center gap-3.5">
-                  <span className="flex h-12 w-12 shrink-0 items-center justify-center rounded-xl bg-[var(--tertiary-container)] text-[var(--on-tertiary-container)]">
-                    <GraduationCap className="h-6 w-6" />
+            <div className="klt-fade-up space-y-4">
+              <section className="klt-card space-y-4 rounded-[26px] p-5">
+                <div className="flex items-start gap-3.5">
+                  <span className="flex h-12 w-12 shrink-0 items-center justify-center rounded-[16px] bg-[var(--accent-soft)] text-[var(--accent)]">
+                    <GraduationCap className="h-[22px] w-[22px]" strokeWidth={1.9} />
                   </span>
                   <div>
-                    <h2 className="text-base font-bold">هيكل بحث — بناء وتنسيق البحوث الجامعية العراقية</h2>
-                    <p className="mt-0.5 text-xs text-[var(--on-surface-variant)]">
-                      غلاف رسمي بالشعار، صفحات تمهيدية (أ - د)، مدخل بحثي، متن هرمي (مبحث/مطلب/فرع)، خاتمة ومصادر مصنّفة.
+                    <h2 className="text-base font-black">هيكل البحث الجامعي</h2>
+                    <p className="mt-0.5 text-[11px] leading-relaxed text-[var(--on-surface-variant)]">
+                      غلاف رسمي بالشعار، صفحات تمهيدية، متن هرمي (مبحث/مطلب/فرع)، خاتمة ومصادر مصنّفة.
                     </p>
                   </div>
                 </div>
 
-                <div className="flex flex-wrap gap-2">
-                  <label className="inline-flex min-h-[42px] cursor-pointer items-center gap-1.5 rounded-xl bg-[var(--primary)] px-4 text-xs font-bold whitespace-nowrap text-[var(--on-primary)] transition-colors hover:bg-[var(--primary-hover)]">
-                    <Upload className="h-4 w-4" />
+                <div className="flex flex-col gap-2.5 sm:flex-row">
+                  <label className="klt-btn-primary inline-flex min-h-[44px] flex-1 cursor-pointer items-center justify-center gap-1.5 px-4 text-xs font-black whitespace-nowrap">
+                    <Upload className="h-4 w-4" strokeWidth={1.9} />
                     <span>استيراد Word / PDF</span>
                     <input
                       type="file"
@@ -2386,84 +2695,85 @@ export default function App() {
                   <button
                     type="button"
                     onClick={handleCreateResearch}
-                    className="inline-flex min-h-[42px] items-center gap-1.5 rounded-xl border border-[var(--outline-variant)] bg-[var(--surface-low)] px-4 text-xs font-bold whitespace-nowrap hover:bg-[var(--surface-container)]"
+                    className="klt-btn-secondary inline-flex min-h-[44px] flex-1 items-center justify-center gap-1.5 px-4 text-xs font-bold whitespace-nowrap"
                   >
-                    <Plus className="h-4 w-4" />
+                    <Plus className="h-4 w-4" strokeWidth={1.9} />
                     <span>إنشاء بحث جديد</span>
                   </button>
                 </div>
               </section>
 
-              <div className="flex items-baseline gap-2.5">
-                <h3 className="text-base font-bold">أبحاثي الجامعية</h3>
-                <span className="font-mono-nums text-xs font-bold text-[var(--on-surface-variant)]">
+              <div className="flex items-baseline gap-2">
+                <h3 className="text-base font-black">أبحاثي الجامعية</h3>
+                <span className="rounded-full bg-[var(--accent-soft)] px-2 py-0.5 font-mono-nums text-[11px] font-bold text-[var(--accent)]">
                   {filteredResearches.length}
                 </span>
               </div>
 
               {filteredResearches.length === 0 ? (
-                <div className="flex flex-col items-center justify-center rounded-2xl border border-[var(--outline-variant)] bg-[var(--surface-card)] px-6 py-14 text-center">
-                  <GraduationCap className="mb-3 h-10 w-10 text-[var(--on-surface-variant)] opacity-70" />
-                  <p className="text-sm font-bold">لا توجد بحوث جامعية بعد</p>
+                <div className="klt-card flex flex-col items-center justify-center rounded-[26px] px-6 py-12 text-center">
+                  <span className="mb-3 flex h-12 w-12 items-center justify-center rounded-[16px] bg-[var(--accent-soft)] text-[var(--accent)]">
+                    <GraduationCap className="h-6 w-6" strokeWidth={1.9} />
+                  </span>
+                  <p className="text-sm font-black">لا توجد بحوث جامعية بعد</p>
                   <p className="mt-1 text-xs text-[var(--on-surface-variant)]">
                     ارفع ملف وورد (.docx) لتنسيقه تلقائياً أو أنشئ بحثاً جديداً.
                   </p>
                 </div>
               ) : (
-                <div className="grid grid-cols-1 gap-3.5 md:grid-cols-2">
+                <div className="space-y-3">
                   {filteredResearches.map((res) => (
-                    <article
-                      key={res.id}
-                      className="flex flex-col justify-between gap-3 rounded-2xl border border-[var(--outline-variant)] bg-[var(--surface-card)] p-4 transition-colors hover:border-[var(--primary)]"
-                    >
-                      <button
-                        type="button"
-                        onClick={() => setEditingResearch(res)}
-                        className="flex items-start gap-3 text-right"
-                      >
-                        <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-[var(--tertiary-container)] text-[var(--on-tertiary-container)]">
-                          <GraduationCap className="h-5 w-5" />
-                        </span>
-                        <div className="min-w-0 flex-1">
-                          <h4 className="line-clamp-2 text-sm font-bold leading-snug">
-                            {res.title}
-                          </h4>
-                          <p className="mt-1 text-xs text-[var(--on-surface-variant)]">
-                            {res.author || 'باحث غير محدد'} · {res.supervisor || 'بدون مشرف'}
-                          </p>
-                          <p className="mt-1 text-xs text-[var(--on-surface-variant)]">
-                            <span className="font-mono-nums">{res.sections.length}</span> فصول ·{' '}
-                            <span className="font-mono-nums">{estimateResearchPageCount(res)}</span> صفحات A4 ·{' '}
-                            {formatDateAr(res.updatedAt)}
-                          </p>
-                        </div>
-                      </button>
-
-                      <div className="flex flex-wrap items-center justify-end gap-1.5 border-t border-[var(--outline-subtle)] pt-3">
-                        <button
-                          type="button"
-                          onClick={() => handleQuickPrintResearch(res)}
-                          className="inline-flex min-h-[34px] items-center gap-1 rounded-lg bg-[var(--surface-low)] px-2.5 text-xs font-bold whitespace-nowrap hover:bg-[var(--surface-variant)]"
-                          title="طباعة / PDF"
-                        >
-                          <Printer className="h-3.5 w-3.5" />
-                          <span>طباعة</span>
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => setViewerTarget({ kind: 'research', paper: res })}
-                          className="inline-flex min-h-[34px] items-center gap-1 rounded-lg bg-[var(--surface-low)] px-3 text-xs font-bold whitespace-nowrap hover:bg-[var(--surface-variant)]"
-                        >
-                          <Eye className="h-3.5 w-3.5" />
-                          <span>معاينة A4</span>
-                        </button>
+                    <article key={res.id} className="klt-card klt-press rounded-[24px] p-3.5">
+                      <div className="flex items-start gap-3">
                         <button
                           type="button"
                           onClick={() => setEditingResearch(res)}
-                          className="inline-flex min-h-[34px] items-center rounded-lg bg-[var(--primary)] px-3 text-xs font-bold whitespace-nowrap text-[var(--on-primary)]"
+                          className="flex min-w-0 flex-1 items-start gap-3 text-right"
                         >
-                          تحرير
+                          <span className="flex h-12 w-12 shrink-0 items-center justify-center rounded-[16px] bg-[var(--accent-soft)] text-[var(--accent)]">
+                            <GraduationCap className="h-5 w-5" strokeWidth={1.9} />
+                          </span>
+                          <div className="min-w-0 flex-1">
+                            <h4 className="line-clamp-1 text-sm font-black leading-snug">
+                              {res.title}
+                            </h4>
+                            <p className="mt-0.5 text-[11px] text-[var(--on-surface-variant)]">
+                              {res.author || 'باحث غير محدد'} · {res.supervisor || 'بدون مشرف'}
+                            </p>
+                            <p className="mt-0.5 text-[11px] text-[var(--on-surface-variant)]">
+                              <span className="font-mono-nums">{res.sections.length}</span> فصول ·{' '}
+                              <span className="font-mono-nums">{estimateResearchPageCount(res)}</span> ص A4 · {formatDateAr(res.updatedAt)}
+                            </p>
+                          </div>
                         </button>
+
+                        <div className="flex shrink-0 flex-col items-end gap-1.5">
+                          <button
+                            type="button"
+                            onClick={() => setEditingResearch(res)}
+                            className="klt-press rounded-full bg-[var(--primary-soft)] px-3 py-1.5 text-[11px] font-black text-[var(--primary)]"
+                          >
+                            تحرير
+                          </button>
+                          <div className="flex items-center gap-1">
+                            <button
+                              type="button"
+                              onClick={() => handleQuickPrintResearch(res)}
+                              title="طباعة / PDF"
+                              className="klt-press inline-flex h-7 w-7 items-center justify-center rounded-full bg-[var(--surface-low)] text-[var(--on-surface-variant)]"
+                            >
+                              <Printer className="h-3.5 w-3.5" strokeWidth={1.9} />
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => setViewerTarget({ kind: 'research', paper: res })}
+                              title="معاينة A4"
+                              className="klt-press inline-flex h-7 w-7 items-center justify-center rounded-full bg-[var(--surface-low)] text-[var(--on-surface-variant)]"
+                            >
+                              <Eye className="h-3.5 w-3.5" strokeWidth={1.9} />
+                            </button>
+                          </div>
+                        </div>
                       </div>
                     </article>
                   ))}
@@ -2493,9 +2803,12 @@ export default function App() {
               settings={settings}
               googleUser={googleUser}
               authReady={authReady}
+              isOnline={isOnline}
               documentsCount={documents.length}
               researchesCount={researches.length}
               pendingCount={pendingCount}
+              queueCount={syncQueue.length}
+              autoSyncEnabled={autoSyncEnabled}
               isSigningIn={isSigningIn}
               isSyncing={isSyncing}
               authError={authError}
@@ -2504,6 +2817,7 @@ export default function App() {
               onGoogleSignOut={handleGoogleSignOut}
               onSyncNow={handleSyncCloud}
               onRestoreFromCloud={handleRestoreFromCloud}
+              onToggleAutoSync={handleToggleAutoSync}
               onExportBackup={handleExportBackup}
               onImportBackup={handleImportBackup}
               onSetTheme={handleSetTheme}
@@ -2512,21 +2826,122 @@ export default function App() {
               onOpenPermissionsModal={() => setPermissionsModalOpen(true)}
             />
           )}
+
+          {/* Quiet Temporary-Version Notice (scrolls naturally above the floating dock) */}
+          <footer role="contentinfo" className="no-print pt-4 pb-2 text-center">
+            <p className="inline-flex items-center justify-center gap-2 rounded-full bg-[var(--surface-card)]/75 px-4 py-1.5 text-[11px] font-bold text-[var(--on-surface-variant)] shadow-xs">
+              <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-[var(--accent)]" aria-hidden="true" />
+              <span>نسخة مؤقتة لغرض الفائدة... بإنتظار التحديث النهائي</span>
+            </p>
+          </footer>
         </main>
 
-        {/* Bottom Notice Bar */}
-        <footer
-          role="contentinfo"
-          className="no-print fixed inset-x-0 bottom-0 z-20 border-t border-[var(--outline-variant)] bg-[var(--surface-card)]/95 px-4 pt-2 pb-[max(0.5rem,env(safe-area-inset-bottom))] backdrop-blur-md shadow-[0_-4px_20px_-8px_rgba(19,34,32,0.12)]"
+        {/* COLLAPSIBLE FLOATING HORIZONTAL ICON DOCK — downward arrow to open, minus button when open */}
+        <nav
+          aria-label="التنقل الرئيسي"
+          className="no-print fixed inset-x-3 bottom-[max(0.85rem,env(safe-area-inset-bottom))] z-30 mx-auto max-w-[540px]"
         >
-          <p className="mx-auto flex max-w-6xl items-center justify-center gap-2 text-center text-xs font-bold text-[var(--on-surface-variant)]">
-            <span
-              className="inline-block h-2 w-2 shrink-0 rounded-full bg-[var(--accent)]"
-              aria-hidden="true"
-            />
-            <span>نسخة مؤقتة لغرض الفائدة... بإنتظار التحديث النهائي</span>
-          </p>
-        </footer>
+          {horizontalNavOpen ? (
+            <div className="klt-fade-up flex items-center gap-2">
+              <div
+                id="horizontal-nav-dock"
+                className="klt-glass-dock grid flex-1 grid-cols-5 items-center gap-1 rounded-full px-2 py-1.5"
+              >
+                {([
+                  { id: 'home' as NavTab, label: 'الرئيسية', icon: Home },
+                  { id: 'files' as NavTab, label: 'الملفات', icon: FolderOpen },
+                ]).map((item) => {
+                  const Icon = item.icon;
+                  const isActive = activeTab === item.id;
+                  return (
+                    <button
+                      key={item.id}
+                      type="button"
+                      onClick={() => handleSelectNav(item.id)}
+                      className={`klt-press flex min-h-[48px] flex-col items-center justify-center gap-0.5 rounded-full px-1 text-[10px] font-bold ${
+                        isActive
+                          ? 'bg-[var(--pill-dark)] text-[var(--pill-dark-ink)] shadow-sm'
+                          : 'text-[var(--on-surface-variant)] hover:text-[var(--on-surface)]'
+                      }`}
+                    >
+                      <Icon className="h-[19px] w-[19px]" strokeWidth={1.9} />
+                      <span className="whitespace-nowrap">{item.label}</span>
+                    </button>
+                  );
+                })}
+
+                {/* Central 54px Gradient + Action Button */}
+                <div className="flex items-center justify-center">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      if (activeTab === 'research') {
+                        handleCreateResearch();
+                      } else if (activeTab === 'exams') {
+                        handleOpenNewExamTemplate('arabic', false);
+                      } else {
+                        openNewDocModal('ملازم ومذكرات');
+                      }
+                    }}
+                    aria-label="إضافة جديدة"
+                    title="إضافة جديدة"
+                    className="klt-grad-primary klt-press flex h-[54px] w-[54px] -translate-y-2 items-center justify-center rounded-full text-white shadow-[0_12px_26px_rgba(11,107,91,0.36)] ring-4 ring-[var(--surface)]/75"
+                  >
+                    <Plus className="h-6 w-6" strokeWidth={2.2} />
+                  </button>
+                </div>
+
+                {([
+                  { id: 'exams' as NavTab, label: 'الامتحانات', icon: PenLine },
+                  { id: 'research' as NavTab, label: 'البحوث', icon: GraduationCap },
+                ]).map((item) => {
+                  const Icon = item.icon;
+                  const isActive = activeTab === item.id;
+                  return (
+                    <button
+                      key={item.id}
+                      type="button"
+                      onClick={() => handleSelectNav(item.id)}
+                      className={`klt-press flex min-h-[48px] flex-col items-center justify-center gap-0.5 rounded-full px-1 text-[10px] font-bold ${
+                        isActive
+                          ? 'bg-[var(--pill-dark)] text-[var(--pill-dark-ink)] shadow-sm'
+                          : 'text-[var(--on-surface-variant)] hover:text-[var(--on-surface)]'
+                      }`}
+                    >
+                      <Icon className="h-[19px] w-[19px]" strokeWidth={1.9} />
+                      <span className="whitespace-nowrap">{item.label}</span>
+                    </button>
+                  );
+                })}
+              </div>
+
+              <button
+                type="button"
+                onClick={() => setHorizontalNavOpen(false)}
+                aria-expanded={true}
+                aria-controls="horizontal-nav-dock"
+                aria-label="إغلاق الأيقونات الأفقية"
+                title="إغلاق الأيقونات الأفقية"
+                className="klt-glass-dock klt-press flex h-[46px] w-[46px] shrink-0 items-center justify-center rounded-full text-[var(--on-surface)]"
+              >
+                <Minus className="h-5 w-5" strokeWidth={2.2} />
+              </button>
+            </div>
+          ) : (
+            <div className="flex justify-center">
+              <button
+                type="button"
+                onClick={() => setHorizontalNavOpen(true)}
+                aria-expanded={false}
+                aria-label="فتح الأيقونات الأفقية"
+                title="فتح الأيقونات الأفقية"
+                className="klt-glass-dock klt-press flex h-[48px] w-[48px] items-center justify-center rounded-full text-[var(--primary)]"
+              >
+                <Plus className="h-5 w-5" strokeWidth={2.2} />
+              </button>
+            </div>
+          )}
+        </nav>
 
         {/* Document Create/Edit Modal */}
         <DocumentModal

@@ -16,6 +16,7 @@ export const DEFAULT_SETTINGS: AppSettings = {
   theme: 'light',
   lastSyncedAt: null,
   seeded: false,
+  autoSyncEnabled: true,
 };
 
 export function createId(prefix: string): string {

@@ -79,7 +79,7 @@ export function PermissionsModal({
         }
       }}
     >
-      <div className="max-h-[92vh] w-full max-w-lg space-y-4 overflow-y-auto rounded-t-3xl border border-[var(--outline-variant)] bg-[var(--surface-card)] p-5 text-[var(--on-surface)] shadow-2xl sm:rounded-2xl">
+      <div className="klt-fade-up max-h-[92vh] w-full max-w-lg space-y-4 overflow-y-auto rounded-t-[32px] bg-[var(--surface-card)] p-5 text-[var(--on-surface)] shadow-2xl sm:rounded-[28px]">
         {/* Header */}
         <div className="flex items-start justify-between gap-3">
           <div className="flex items-start gap-2.5">
@@ -87,19 +87,19 @@ export function PermissionsModal({
               <button
                 type="button"
                 onClick={onClose}
-                className="inline-flex min-h-[36px] shrink-0 items-center gap-1 rounded-xl bg-[var(--surface-low)] px-2.5 text-xs font-extrabold text-[var(--on-surface)] transition-colors hover:bg-[var(--surface-container)]"
+                className="klt-btn-secondary klt-press inline-flex min-h-[38px] shrink-0 items-center gap-1 px-3 text-xs font-extrabold text-[var(--on-surface)]"
                 aria-label="رجوع"
                 title="رجوع"
               >
-                <ArrowRight className="h-4 w-4" />
+                <ArrowRight className="h-4 w-4" strokeWidth={1.9} />
                 <span>رجوع</span>
               </button>
             )}
-            <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-2xl bg-[var(--primary)]/12 text-[var(--primary)]">
-              <ShieldCheck className="h-6 w-6" />
+            <span className="flex h-12 w-12 shrink-0 items-center justify-center rounded-[16px] bg-[#E2F0EA] text-[#0B6B5B]">
+              <ShieldCheck className="h-6 w-6" strokeWidth={1.9} />
             </span>
             <div>
-              <h2 id="permissions-modal-title" className="text-base font-extrabold">
+              <h2 id="permissions-modal-title" className="text-base font-black">
                 أذونات التطبيق
               </h2>
               <p className="mt-0.5 text-xs leading-relaxed text-[var(--on-surface-variant)]">
@@ -119,17 +119,17 @@ export function PermissionsModal({
             return (
               <div
                 key={item.key}
-                className="flex flex-col gap-2.5 rounded-2xl border border-[var(--outline-variant)] bg-[var(--surface-low)] p-3.5 sm:flex-row sm:items-center sm:justify-between"
+                className="flex flex-col gap-2.5 rounded-[22px] bg-[var(--surface-low)] p-3.5 sm:flex-row sm:items-center sm:justify-between"
               >
                 <div className="flex min-w-0 items-start gap-3">
                   <span
-                    className={`mt-0.5 flex h-9 w-9 shrink-0 items-center justify-center rounded-xl transition-colors ${
+                    className={`mt-0.5 flex h-11 w-11 shrink-0 items-center justify-center rounded-[16px] transition-colors ${
                       granted
-                        ? 'bg-[var(--primary)]/12 text-[var(--primary)]'
-                        : 'bg-[var(--surface-container)] text-[var(--on-surface-variant)]'
+                        ? 'bg-[#DFF3E4] text-[#1C7A3D]'
+                        : 'bg-[#FBE7E7] text-[#D64545]'
                     }`}
                   >
-                    <Icon className="h-5 w-5" />
+                    <Icon className="h-5 w-5" strokeWidth={1.9} />
                   </span>
                   <div className="min-w-0">
                     <h3 className="text-xs font-extrabold sm:text-sm">{item.title}</h3>
@@ -141,32 +141,32 @@ export function PermissionsModal({
 
                 {/* Explicit Allow / Deny choice per permission */}
                 <div
-                  className="grid shrink-0 grid-cols-2 gap-1 rounded-xl bg-[var(--surface-card)] p-1 sm:w-[168px]"
+                  className="grid shrink-0 grid-cols-2 gap-1 rounded-full bg-[var(--surface-card)] p-1 sm:w-[176px]"
                   role="group"
                   aria-label={`إذن ${item.title}`}
                 >
                   <button
                     type="button"
                     onClick={() => setOne(item.key, 'granted')}
-                    className={`inline-flex min-h-[34px] items-center justify-center gap-1 rounded-lg px-2 text-[11px] font-bold transition-colors ${
+                    className={`klt-press inline-flex min-h-[34px] items-center justify-center gap-1 rounded-full px-2 text-[11px] font-bold transition-colors ${
                       granted
-                        ? 'bg-[#3f4a20] text-white shadow-sm'
+                        ? 'bg-[#1C7A3D] text-white shadow-sm'
                         : 'text-[var(--on-surface-variant)] hover:text-[var(--on-surface)]'
                     }`}
                   >
-                    {granted && <Check className="h-3.5 w-3.5" />}
+                    {granted && <Check className="h-3.5 w-3.5" strokeWidth={2.2} />}
                     <span>موافقة</span>
                   </button>
                   <button
                     type="button"
                     onClick={() => setOne(item.key, 'denied')}
-                    className={`inline-flex min-h-[34px] items-center justify-center gap-1 rounded-lg px-2 text-[11px] font-bold transition-colors ${
+                    className={`klt-press inline-flex min-h-[34px] items-center justify-center gap-1 rounded-full px-2 text-[11px] font-bold transition-colors ${
                       !granted
-                        ? 'bg-[#b3261e] text-white shadow-sm'
+                        ? 'bg-[#D64545] text-white shadow-sm'
                         : 'text-[var(--on-surface-variant)] hover:text-[var(--on-surface)]'
                     }`}
                   >
-                    {!granted && <X className="h-3.5 w-3.5" />}
+                    {!granted && <X className="h-3.5 w-3.5" strokeWidth={2.2} />}
                     <span>عدم الموافقة</span>
                   </button>
                 </div>
@@ -177,25 +177,25 @@ export function PermissionsModal({
 
         {/* Notice if any permission is denied */}
         {deniedCount > 0 && (
-          <p className="rounded-xl bg-[var(--warning-container)] px-3.5 py-2.5 text-[11px] font-bold leading-relaxed text-[var(--on-warning-container)]">
+          <p className="rounded-[18px] bg-[#FBF0D7] px-3.5 py-2.5 text-[11px] font-bold leading-relaxed text-[#B97D10]">
             تنبيه: الميزات المرتبطة بالأذونات غير الموافق عليها ستبقى معطّلة داخل التطبيق، ويمكنك تفعيلها لاحقاً من الإعدادات.
           </p>
         )}
 
         {/* Quick actions & Save */}
-        <div className="space-y-2 border-t border-[var(--outline-subtle)] pt-3">
+        <div className="space-y-2.5 pt-2">
           <div className="grid grid-cols-2 gap-2">
             <button
               type="button"
               onClick={() => setAll('granted')}
-              className="min-h-[38px] rounded-xl border border-[var(--outline-variant)] bg-[var(--surface-low)] px-3 text-xs font-bold text-[var(--primary)] transition-colors hover:bg-[var(--surface-container)]"
+              className="klt-press min-h-[40px] rounded-full bg-[#DFF3E4] px-3 text-xs font-extrabold text-[#1C7A3D]"
             >
               الموافقة على الكل
             </button>
             <button
               type="button"
               onClick={() => setAll('denied')}
-              className="min-h-[38px] rounded-xl border border-[var(--outline-variant)] bg-[var(--surface-low)] px-3 text-xs font-bold text-[#b3261e] transition-colors hover:bg-[var(--surface-container)] dark:text-[#f59c98]"
+              className="klt-press min-h-[40px] rounded-full bg-[#FBE7E7] px-3 text-xs font-extrabold text-[#D64545]"
             >
               عدم الموافقة على الكل
             </button>
@@ -203,7 +203,7 @@ export function PermissionsModal({
           <button
             type="button"
             onClick={() => onSave(draft)}
-            className="min-h-[44px] w-full rounded-xl bg-[var(--primary)] px-4 text-sm font-extrabold text-[var(--on-primary)] transition-colors hover:bg-[var(--primary-hover)]"
+            className="klt-btn-primary klt-press min-h-[48px] w-full px-4 text-sm font-extrabold"
           >
             {isFirstRun ? 'حفظ الاختيارات والمتابعة' : 'حفظ التغييرات'}
           </button>
