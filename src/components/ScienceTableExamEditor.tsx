@@ -67,7 +67,7 @@ export function ScienceTableExamEditor({
   const pages = useMemo(() => paginateExamPaper(exam), [exam]);
 
   const commitExam = (nextExam: ExamPaperData) => {
-    const templateLabel = doc.typeLabel || 'قالب علوم اسئلة ابتدائية';
+    const templateLabel = doc.typeLabel || 'قالب أسئلة بجدول';
     const nextTitle =
       [nextExam.examTitle.trim(), nextExam.subject.trim()].filter(Boolean).join(' — ') ||
       templateLabel;
@@ -133,7 +133,7 @@ export function ScienceTableExamEditor({
 
   const handleExportWord = async () => {
     const blob = await buildExamWordDocxBlob(doc);
-    triggerDownload(blob, sanitizeFileName(doc.title || 'قالب علوم اسئلة ابتدائية', 'docx'));
+    triggerDownload(blob, sanitizeFileName(doc.title || doc.typeLabel || 'قالب أسئلة', 'docx'));
   };
 
   const handleExportPdf = () => {
@@ -157,7 +157,7 @@ export function ScienceTableExamEditor({
           </button>
           <div>
             <h2 className="text-sm font-extrabold sm:text-base">
-              {doc.typeLabel || 'قالب علوم اسئلة ابتدائية'}
+              {doc.typeLabel || 'قالب أسئلة بجدول'}
             </h2>
             <p className="text-[11px] font-bold text-[var(--on-surface-variant)]">
               <span className="font-mono-nums text-[#0b6575]">{toArabicDigits(rows.length)}</span>{' '}
@@ -390,7 +390,7 @@ export function ScienceTableExamEditor({
                       dir="auto"
                       value={exam.grade}
                       onChange={(e) => updateField('grade', e.target.value)}
-                      placeholder="الثاني ابتدائي"
+                      placeholder="الصف الدراسي"
                       className={INPUT_CLASS}
                     />
                   </div>
@@ -401,7 +401,7 @@ export function ScienceTableExamEditor({
                       dir="auto"
                       value={exam.subject}
                       onChange={(e) => updateField('subject', e.target.value)}
-                      placeholder="العلوم"
+                      placeholder="اسم المادة"
                       className={INPUT_CLASS}
                     />
                   </div>

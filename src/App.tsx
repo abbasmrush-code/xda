@@ -489,6 +489,24 @@ export default function App() {
     };
   }, [showToast]);
 
+  // Dismiss opening clock-gauge splash smoothly once local IndexedDB data is ready
+  useEffect(() => {
+    if (!ready) return;
+    const splash = document.getElementById('app-splash');
+    if (!splash) return;
+    splash.classList.add('is-complete');
+    const hideTimer = window.setTimeout(() => {
+      splash.classList.add('is-hiding');
+    }, 220);
+    const removeTimer = window.setTimeout(() => {
+      splash.remove();
+    }, 580);
+    return () => {
+      window.clearTimeout(hideTimer);
+      window.clearTimeout(removeTimer);
+    };
+  }, [ready]);
+
   // Check version.json silently on app open when online (and clean ?_updated param after reload)
   useEffect(() => {
     clearUpdateQueryParam();

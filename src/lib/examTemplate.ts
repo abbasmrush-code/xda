@@ -106,7 +106,12 @@ export function createScienceTableRow(): ExamTableRow {
   };
 }
 
-export type BuiltInExamTemplateId = 'arabic' | 'math' | 'english' | 'science_primary';
+export type BuiltInExamTemplateId =
+  | 'arabic'
+  | 'math'
+  | 'english'
+  | 'science_primary'
+  | 'social_fourth';
 export type ExamTemplateId = BuiltInExamTemplateId | (string & {});
 
 export interface ExamTemplatePreset {
@@ -244,6 +249,35 @@ export const EXAM_TEMPLATES: ExamTemplatePreset[] = [
       round: 'الأول',
       subject: 'العلوم',
       grade: 'الثاني ابتدائي',
+      examDate: '',
+      duration: '',
+      note: '',
+      questions: [],
+      tableHeaders: {
+        index: 'ت',
+        question: 'السؤال',
+        answer: 'الإجابة',
+      },
+      tableRows: Array.from({ length: 22 }, () => createScienceTableRow()),
+      teacherName: 'معلم/ة المادة: ....................',
+      closingText: 'تمنياتي لكم بالنجاح والتوفيق',
+    }),
+  },
+  {
+    id: 'social_fourth',
+    name: 'اجتماعيات رابع',
+    description:
+      'قالب جدول أسئلة وإجابة للاجتماعيات للصف الرابع الابتدائي (٢٢ صفاً فارغاً) بإطار فيروزي وذهبي، مع تعديل مستقل للترويسة والجدول والتذييل.',
+    badge: 'جدول ٢٢ صفاً · فارغ',
+    build: () => ({
+      layout: 'science_table',
+      ministryName: 'جمهورية العراق',
+      schoolName: 'مدرسة ....................',
+      examTitle: 'أسئلة امتحانات نصف السنة',
+      academicYear: '٢٠٢٦ - ٢٠٢٧',
+      round: 'الأول',
+      subject: 'الاجتماعيات',
+      grade: 'الرابع ابتدائي',
       examDate: '',
       duration: '',
       note: '',
