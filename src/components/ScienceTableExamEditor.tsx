@@ -1,6 +1,8 @@
 import { useMemo, useState } from 'react';
 import {
+  ArrowDown,
   ArrowRight,
+  ArrowUp,
   Eraser,
   Eye,
   FileDown,
@@ -25,6 +27,7 @@ import { AtomEmblem, BottomScienceDivider, MicroscopeEmblem } from './ScienceDec
 interface ScienceTableExamEditorProps {
   doc: StudyDocument;
   defaultEditing?: boolean;
+  hideTopBar?: boolean;
   onChange: (doc: StudyDocument) => void;
   onBack: () => void;
   onSave: (doc: StudyDocument) => void;
@@ -41,6 +44,7 @@ const INPUT_CLASS =
 export function ScienceTableExamEditor({
   doc,
   defaultEditing = false,
+  hideTopBar = false,
   onChange,
   onBack,
   onSave,
@@ -111,6 +115,15 @@ export function ScienceTableExamEditor({
     });
   };
 
+  const moveRow = (idx: number, delta: -1 | 1) => {
+    const target = idx + delta;
+    if (target < 0 || target >= rows.length) return;
+    const copy = [...rows];
+    const [item] = copy.splice(idx, 1);
+    copy.splice(target, 0, item);
+    commitExam({ ...exam, tableRows: copy });
+  };
+
   const clearAllCells = () => {
     commitExam({
       ...exam,
@@ -131,7 +144,8 @@ export function ScienceTableExamEditor({
   return (
     <div className="space-y-4">
       {/* Top Action Bar */}
-      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--outline-subtle)] pb-3">
+      {!hideTopBar && (
+        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--outline-subtle)] pb-3">
         <div className="flex items-center gap-2.5">
           <button
             type="button"
@@ -197,6 +211,7 @@ export function ScienceTableExamEditor({
           </button>
         </div>
       </div>
+      )}
 
       {/* Independent Section Edit Toggles */}
       <div className="no-print mx-auto flex max-w-[820px] flex-wrap items-center justify-center gap-2 rounded-2xl border border-[var(--outline-variant)] bg-[var(--surface-card)] p-2.5">
@@ -468,10 +483,10 @@ export function ScienceTableExamEditor({
                   </th>
                   {editBody && (
                     <th
-                      className="no-print w-[40px] border border-[#0b6575] px-1 py-2 text-center text-[11px] font-bold"
+                      className="no-print w-[82px] border border-[#0b6575] px-1 py-2 text-center text-[11px] font-bold"
                       style={{ background: '#0b6575' }}
                     >
-                      حذف
+                      إجراءات
                     </th>
                   )}
                 </tr>
@@ -519,14 +534,34 @@ export function ScienceTableExamEditor({
                     </td>
                     {editBody && (
                       <td className="no-print border border-[#a8c2c7] px-1 py-1 text-center">
-                        <button
-                          type="button"
-                          onClick={() => removeRow(row.id)}
-                          aria-label={`حذف الصف ${idx + 1}`}
-                          className="inline-flex h-7 w-7 items-center justify-center rounded text-[#b3261e] hover:bg-[#fbe8e6]"
-                        >
-                          <Trash2 className="h-3.5 w-3.5" />
-                        </button>
+                        <div className="inline-flex items-center justify-center gap-0.5">
+                          <button
+                            type="button"
+                            disabled={idx === 0}
+                            onClick={() => moveRow(idx, -1)}
+                            aria-label={`تحريك الصف ${idx + 1} لأعلى`}
+                            className="inline-flex h-6 w-6 items-center justify-center rounded text-[#0b6575] hover:bg-[#e1f3f5] disabled:opacity-30"
+                          >
+                            <ArrowUp className="h-3 w-3" />
+                          </button>
+                          <button
+                            type="button"
+                            disabled={idx === rows.length - 1}
+                            onClick={() => moveRow(idx, 1)}
+                            aria-label={`تحريك الصف ${idx + 1} لأسفل`}
+                            className="inline-flex h-6 w-6 items-center justify-center rounded text-[#0b6575] hover:bg-[#e1f3f5] disabled:opacity-30"
+                          >
+                            <ArrowDown className="h-3 w-3" />
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => removeRow(row.id)}
+                            aria-label={`حذف الصف ${idx + 1}`}
+                            className="inline-flex h-6 w-6 items-center justify-center rounded text-[#b3261e] hover:bg-[#fbe8e6]"
+                          >
+                            <Trash2 className="h-3 w-3" />
+                          </button>
+                        </div>
                       </td>
                     )}
                   </tr>

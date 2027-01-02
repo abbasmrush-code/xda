@@ -19,7 +19,6 @@ import {
   Moon,
   MoreVertical,
   Palette,
-  Pencil,
   PenLine,
   Plus,
   Printer,
@@ -93,7 +92,13 @@ import {
 } from './lib/offlineSyncQueue';
 import {
   createExamDocumentFromTemplate,
-  EXAM_TEMPLATES,
+  createNewCustomTemplateId,
+  deleteCustomExamTemplate,
+  isBuiltInTemplateId,
+  loadCustomExamTemplates,
+  resolveExamTemplates,
+  saveCustomExamTemplate,
+  type CustomExamTemplateMap,
   type ExamTemplateId,
 } from './lib/examTemplate';
 import {
@@ -117,7 +122,8 @@ import { A4Viewer } from './components/A4Viewer';
 import { AttendanceRegister } from './components/AttendanceRegister';
 import { DocumentModal } from './components/DocumentModal';
 import { DocumentsOrganizer } from './components/DocumentsOrganizer';
-import { ExamTemplateEditor } from './components/ExamTemplateEditor';
+import { ExamTemplateModal } from './components/ExamTemplateModal';
+import { ExamTemplatesGrid } from './components/ExamTemplatesGrid';
 import { GoogleSignInButton } from './components/GoogleSignInButton';
 import { PdfDesignerModal } from './components/PdfDesignerModal';
 import { PdfEditorModal } from './components/PdfEditorModal';
@@ -207,9 +213,18 @@ export default function App() {
   // Research editor state
   const [editingResearch, setEditingResearch] = useState<ResearchPaper | null>(null);
 
-  // Ready-made Iraqi exam paper template editor state
+  // Ready-made Iraqi exam paper template modal state (editable & persisted)
+  const [customTemplates, setCustomTemplates] = useState<CustomExamTemplateMap>(() =>
+    loadCustomExamTemplates()
+  );
+  const resolvedExamTemplates = useMemo(
+    () => resolveExamTemplates(customTemplates),
+    [customTemplates]
+  );
   const [editingExamDoc, setEditingExamDoc] = useState<StudyDocument | null>(null);
-  const [editingExamStartInEdit, setEditingExamStartInEdit] = useState<boolean>(false);
+  const [editingExamPresetId, setEditingExamPresetId] = useState<ExamTemplateId | null>(null);
+  const [editingExamStartInEdit, setEditingExamStartInEdit] = useState<boolean>(true);
+  const [editingExamStartInPreview, setEditingExamStartInPreview] = useState<boolean>(false);
 
   // Document modal state
   const [docModalOpen, setDocModalOpen] = useState(false);
@@ -1013,18 +1028,27 @@ export default function App() {
 
   const handleOpenNewExamTemplate = (
     templateId: ExamTemplateId = 'arabic',
-    startEditing = false
+    startEditing = true,
+    startInPreview = false
   ) => {
-    setActiveTab('exams');
     setEditingResearch(null);
+    setEditingExamPresetId(templateId);
     setEditingExamStartInEdit(startEditing);
-    setEditingExamDoc(createExamDocumentFromTemplate(templateId));
+    setEditingExamStartInPreview(startInPreview);
+    setEditingExamDoc(
+      createExamDocumentFromTemplate(templateId, {
+        useStablePresetId: true,
+        customMap: customTemplates,
+      })
+    );
   };
 
-  const openEditDocModal = (doc: StudyDocument, startEditing = false) => {
+  const openEditDocModal = (doc: StudyDocument, startEditing = true) => {
     if (doc.examTemplate) {
       setEditingResearch(null);
+      setEditingExamPresetId(null);
       setEditingExamStartInEdit(startEditing);
+      setEditingExamStartInPreview(false);
       setEditingExamDoc(doc);
       return;
     }
@@ -1045,7 +1069,38 @@ export default function App() {
     showToast(isOnline ? 'تم حفظ الملف محلياً.' : 'تم الحفظ محلياً (بانتظار المزامنة عند الاتصال).');
   };
 
-  const handleSaveExamDoc = async (doc: StudyDocument) => {
+  const handleAddCustomExamTemplate = () => {
+    const newId = createNewCustomTemplateId();
+    const freshDoc = createExamDocumentFromTemplate(newId, {
+      useStablePresetId: true,
+      customMap: customTemplates,
+    });
+    freshDoc.typeLabel = 'قالب جديد';
+    freshDoc.title = 'قالب جديد';
+    if (freshDoc.examTemplate) {
+      freshDoc.examTemplate = {
+        ...freshDoc.examTemplate,
+        examTitle: 'أسئلة امتحان',
+        subject: 'المادة',
+      };
+    }
+    setEditingResearch(null);
+    setEditingExamPresetId(newId);
+    setEditingExamStartInEdit(true);
+    setEditingExamStartInPreview(false);
+    setEditingExamDoc(freshDoc);
+  };
+
+  const handleSaveExamDoc = async (doc: StudyDocument, templateName?: string) => {
+    if (editingExamPresetId && doc.examTemplate) {
+      const nextMap = saveCustomExamTemplate(
+        editingExamPresetId,
+        templateName || doc.typeLabel || doc.title,
+        doc.examTemplate,
+        !isBuiltInTemplateId(editingExamPresetId)
+      );
+      setCustomTemplates(nextMap);
+    }
     await saveDocument(doc);
     setSyncQueue(enqueueOfflineOperation('document', doc.id, 'upsert'));
     setDocuments((prev) => {
@@ -1056,8 +1111,8 @@ export default function App() {
     setEditingExamDoc(doc);
     showToast(
       isOnline
-        ? 'تم حفظ قالب الأسئلة محلياً بنجاح.'
-        : 'تم حفظ قالب الأسئلة محلياً (بانتظار المزامنة عند الاتصال).'
+        ? 'تم حفظ تعديلات القالب محلياً وجاهزة للمزامنة.'
+        : 'تم حفظ تعديلات القالب محلياً (بانتظار المزامنة عند الاتصال).'
     );
   };
 
@@ -1071,11 +1126,15 @@ export default function App() {
   };
 
   const handleDeleteExamDoc = async (id: string) => {
+    if (editingExamPresetId && !isBuiltInTemplateId(editingExamPresetId)) {
+      setCustomTemplates(deleteCustomExamTemplate(editingExamPresetId));
+    }
     await deleteDocument(id);
     setSyncQueue(enqueueOfflineOperation('document', id, 'delete'));
     setDocuments((prev) => prev.filter((d) => d.id !== id));
     setEditingExamDoc(null);
-    showToast('تم حذف قالب الأسئلة.');
+    setEditingExamPresetId(null);
+    showToast('تم حذف القالب.');
   };
 
   // Research CRUD
@@ -1213,7 +1272,6 @@ export default function App() {
 
   const showSearchBar =
     !editingResearch &&
-    !editingExamDoc &&
     (activeTab === 'home' || activeTab === 'files' || activeTab === 'research' || activeTab === 'exams');
 
   return (
@@ -1619,7 +1677,7 @@ export default function App() {
             </div>
           )}
 
-          {activeTab === 'settings' && !editingResearch && !editingExamDoc && (
+          {activeTab === 'settings' && !editingResearch && (
             <div className="klt-fade-up">
               <h1 className="text-[24px] font-black leading-tight text-[var(--on-surface)]">
                 الإعدادات والمزامنة
@@ -1630,25 +1688,8 @@ export default function App() {
             </div>
           )}
 
-          {/* VIEW 0: Ready-Made Iraqi Exam Paper Continuous Sheet Editor */}
-          {editingExamDoc && (
-            <ExamTemplateEditor
-              key={`${editingExamDoc.id}_${editingExamStartInEdit ? 'edit' : 'view'}`}
-              doc={editingExamDoc}
-              defaultEditing={editingExamStartInEdit}
-              onChange={setEditingExamDoc}
-              onBack={() => setEditingExamDoc(null)}
-              onSave={handleSaveExamDoc}
-              onDelete={handleDeleteExamDoc}
-              isExisting={documents.some((d) => d.id === editingExamDoc.id)}
-              onViewPdf={(doc) => setViewerTarget({ kind: 'document', doc })}
-              onExportPdf={setPrintPages}
-              onShare={setShareTarget}
-            />
-          )}
-
           {/* VIEW 1: Home */}
-          {!editingExamDoc && activeTab === 'home' && (() => {
+          {activeTab === 'home' && (() => {
             const q = searchQuery.trim().toLowerCase();
             const matchDoc = (d: StudyDocument) =>
               !q ||
@@ -1905,7 +1946,7 @@ export default function App() {
                             كتابة الأسئلة والامتحانات
                           </h2>
                           <p className="mt-0.5 text-[11px] text-[var(--on-surface-variant)]">
-                            4 قوالب جاهزة A4 · <span className="font-mono-nums">{examDocs.length}</span> نماذج
+                            <span className="font-mono-nums">{resolvedExamTemplates.length}</span> قوالب جاهزة A4 · <span className="font-mono-nums">{examDocs.length}</span> نماذج
                           </p>
                         </div>
                       </div>
@@ -1946,39 +1987,12 @@ export default function App() {
                         </button>
                       </div>
 
-                      <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
-                        {EXAM_TEMPLATES.map((tpl, idx) => (
-                          <article
-                            key={tpl.id}
-                            className="relative flex flex-col justify-between gap-2 rounded-[20px] bg-[var(--surface-low)] p-3.5"
-                          >
-                            <button
-                              type="button"
-                              onClick={() => handleOpenNewExamTemplate(tpl.id, true)}
-                              title={`تعديل ${tpl.name}`}
-                              aria-label={`تعديل ${tpl.name}`}
-                              className="klt-icon-btn absolute top-2.5 left-2.5 inline-flex h-8 w-8 items-center justify-center text-[var(--primary)]"
-                            >
-                              <Pencil className="h-3.5 w-3.5" strokeWidth={1.9} />
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() => handleOpenNewExamTemplate(tpl.id, false)}
-                              className="pl-9 text-right"
-                            >
-                              <h3 className="text-xs font-black text-[var(--on-surface)]">
-                                {idx + 1}. {tpl.name}
-                              </h3>
-                              <p className="mt-1 line-clamp-2 text-[11px] leading-relaxed text-[var(--on-surface-variant)]">
-                                {tpl.description}
-                              </p>
-                              <span className="mt-2 inline-block rounded-full bg-[var(--primary-soft)] px-2 py-0.5 text-[10px] font-bold text-[var(--primary)]">
-                                {tpl.badge}
-                              </span>
-                            </button>
-                          </article>
-                        ))}
-                      </div>
+                      <ExamTemplatesGrid
+                        templates={resolvedExamTemplates}
+                        onOpenTemplate={(id) => handleOpenNewExamTemplate(id, true, false)}
+                        onPreviewTemplate={(id) => handleOpenNewExamTemplate(id, true, true)}
+                        onAddTemplate={handleAddCustomExamTemplate}
+                      />
 
                       {examDocs.length === 0 ? (
                         <div className="rounded-[20px] bg-[var(--surface-low)] px-4 py-5 text-center text-xs text-[var(--on-surface-variant)]">
@@ -2461,7 +2475,7 @@ export default function App() {
           })()}
 
           {/* VIEW 1B: All Files & Exams Tabs */}
-          {!editingExamDoc && (activeTab === 'files' || activeTab === 'exams') && (
+          {(activeTab === 'files' || activeTab === 'exams') && (
             <section className="klt-fade-up space-y-4">
               {activeTab === 'exams' && (
                 <div className="klt-card space-y-4 rounded-[26px] p-4">
@@ -2470,55 +2484,21 @@ export default function App() {
                       <ClipboardList className="h-[22px] w-[22px]" strokeWidth={1.9} />
                     </span>
                     <div className="min-w-0 flex-1">
-                      <h2 className="text-base font-black">قوالب كتابة الأسئلة (٤ قوالب)</h2>
+                      <h2 className="text-base font-black">
+                        قوالب كتابة الأسئلة (<span className="font-mono-nums">{resolvedExamTemplates.length}</span>)
+                      </h2>
                       <p className="mt-0.5 text-[11px] leading-relaxed text-[var(--on-surface-variant)]">
                         قوالب امتحانات جاهزة مع تصدير ومشاركة كملف وورد (.docx) أو PDF.
                       </p>
                     </div>
                   </div>
 
-                  <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
-                    {EXAM_TEMPLATES.map((tpl, idx) => (
-                      <article
-                        key={tpl.id}
-                        className="relative flex flex-col justify-between gap-2.5 rounded-[20px] bg-[var(--surface-low)] p-3.5"
-                      >
-                        <button
-                          type="button"
-                          onClick={() => handleOpenNewExamTemplate(tpl.id, true)}
-                          title={`تعديل ${tpl.name}`}
-                          aria-label={`تعديل ${tpl.name}`}
-                          className="klt-icon-btn absolute top-2.5 left-2.5 inline-flex h-8 w-8 items-center justify-center text-[var(--primary)]"
-                        >
-                          <Pencil className="h-3.5 w-3.5" strokeWidth={1.9} />
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => handleOpenNewExamTemplate(tpl.id, false)}
-                          className="flex-1 pl-9 text-right"
-                        >
-                          <h3 className="text-xs font-black text-[var(--on-surface)]">
-                            {idx + 1}. {tpl.name}
-                          </h3>
-                          <p className="mt-1 text-[11px] leading-relaxed text-[var(--on-surface-variant)]">
-                            {tpl.description}
-                          </p>
-                        </button>
-                        <div className="flex items-center justify-between pt-1">
-                          <span className="rounded-full bg-[var(--status-blue-bg)] px-2.5 py-0.5 text-[10px] font-bold text-[var(--status-blue)]">
-                            {tpl.badge}
-                          </span>
-                          <button
-                            type="button"
-                            onClick={() => handleOpenNewExamTemplate(tpl.id, false)}
-                            className="klt-press rounded-full bg-[var(--primary-soft)] px-3 py-1 text-[11px] font-black text-[var(--primary)]"
-                          >
-                            فتح القالب
-                          </button>
-                        </div>
-                      </article>
-                    ))}
-                  </div>
+                  <ExamTemplatesGrid
+                    templates={resolvedExamTemplates}
+                    onOpenTemplate={(id) => handleOpenNewExamTemplate(id, true, false)}
+                    onPreviewTemplate={(id) => handleOpenNewExamTemplate(id, true, true)}
+                    onAddTemplate={handleAddCustomExamTemplate}
+                  />
 
                   <button
                     type="button"
@@ -2662,7 +2642,7 @@ export default function App() {
           )}
 
           {/* VIEW 2: Research List */}
-          {!editingExamDoc && activeTab === 'research' && !editingResearch && (
+          {activeTab === 'research' && !editingResearch && (
             <div className="klt-fade-up space-y-4">
               <section className="klt-card space-y-4 rounded-[26px] p-5">
                 <div className="flex items-start gap-3.5">
@@ -2783,7 +2763,7 @@ export default function App() {
           )}
 
           {/* VIEW 3: Research Editor */}
-          {!editingExamDoc && activeTab === 'research' && editingResearch && (
+          {activeTab === 'research' && editingResearch && (
             <ResearchEditor
               paper={editingResearch}
               onChange={setEditingResearch}
@@ -2798,7 +2778,7 @@ export default function App() {
           )}
 
           {/* VIEW 4: Cloud & Settings */}
-          {!editingExamDoc && activeTab === 'settings' && (
+          {activeTab === 'settings' && (
             <SettingsView
               settings={settings}
               googleUser={googleUser}
@@ -2955,6 +2935,29 @@ export default function App() {
           onPrintDoc={handleQuickPrintDoc}
           onShare={setShareTarget}
         />
+
+        {/* Centered Exam Template Popup Modal (Edit, Eye Preview, Minus Close & Save) */}
+        {editingExamDoc && editingExamDoc.examTemplate && (
+          <ExamTemplateModal
+            key={`${editingExamDoc.id}_${editingExamStartInPreview ? 'preview' : 'edit'}`}
+            doc={editingExamDoc}
+            isPreset={Boolean(editingExamPresetId)}
+            canDelete={!editingExamPresetId || !isBuiltInTemplateId(editingExamPresetId)}
+            defaultEditing={editingExamStartInEdit}
+            initialPreview={editingExamStartInPreview}
+            isExisting={documents.some((d) => d.id === editingExamDoc.id)}
+            onChange={setEditingExamDoc}
+            onClose={() => {
+              setEditingExamDoc(null);
+              setEditingExamPresetId(null);
+              setEditingExamStartInPreview(false);
+            }}
+            onSave={handleSaveExamDoc}
+            onDelete={handleDeleteExamDoc}
+            onExportPdf={setPrintPages}
+            onShare={setShareTarget}
+          />
+        )}
 
         {/* Fullscreen A4 Viewer */}
         {viewerTarget && (

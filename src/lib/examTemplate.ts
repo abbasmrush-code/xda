@@ -106,7 +106,8 @@ export function createScienceTableRow(): ExamTableRow {
   };
 }
 
-export type ExamTemplateId = 'arabic' | 'math' | 'english' | 'science_primary';
+export type BuiltInExamTemplateId = 'arabic' | 'math' | 'english' | 'science_primary';
+export type ExamTemplateId = BuiltInExamTemplateId | (string & {});
 
 export interface ExamTemplatePreset {
   id: ExamTemplateId;
@@ -259,20 +260,190 @@ export const EXAM_TEMPLATES: ExamTemplatePreset[] = [
   },
 ];
 
+export interface CustomExamTemplateOverride {
+  name: string;
+  examTemplate: ExamPaperData;
+  updatedAt: number;
+  isUserCreated?: boolean;
+}
+
+export type CustomExamTemplateMap = Record<string, CustomExamTemplateOverride>;
+
+const CUSTOM_TEMPLATES_KEY = 'kalimat_custom_exam_templates_v1';
+
+export function getTemplatePresetDocId(templateId: ExamTemplateId): string {
+  return `tpl_${templateId}`;
+}
+
+export function createNewCustomTemplateId(): ExamTemplateId {
+  return makeId('custom');
+}
+
+export function isBuiltInTemplateId(templateId: string): templateId is BuiltInExamTemplateId {
+  return EXAM_TEMPLATES.some((t) => t.id === templateId);
+}
+
+export function loadCustomExamTemplates(): CustomExamTemplateMap {
+  if (typeof window === 'undefined') return {};
+  try {
+    const raw = window.localStorage.getItem(CUSTOM_TEMPLATES_KEY);
+    if (!raw) return {};
+    const parsed = JSON.parse(raw) as unknown;
+    if (!parsed || typeof parsed !== 'object') return {};
+    const map: CustomExamTemplateMap = {};
+    for (const [id, entry] of Object.entries(parsed as Record<string, unknown>)) {
+      if (
+        entry &&
+        typeof entry === 'object' &&
+        typeof (entry as CustomExamTemplateOverride).name === 'string' &&
+        (entry as CustomExamTemplateOverride).examTemplate &&
+        typeof (entry as CustomExamTemplateOverride).examTemplate === 'object'
+      ) {
+        const typed = entry as CustomExamTemplateOverride;
+        const builtIn = EXAM_TEMPLATES.find((t) => t.id === id);
+        map[id] = {
+          name: typed.name.trim() || builtIn?.name || 'قالب جديد',
+          examTemplate: typed.examTemplate,
+          updatedAt: typeof typed.updatedAt === 'number' ? typed.updatedAt : Date.now(),
+          isUserCreated: Boolean(typed.isUserCreated || !builtIn),
+        };
+      }
+    }
+    return map;
+  } catch {
+    return {};
+  }
+}
+
+export function saveCustomExamTemplate(
+  templateId: ExamTemplateId,
+  name: string,
+  examTemplate: ExamPaperData,
+  isUserCreated?: boolean
+): CustomExamTemplateMap {
+  const current = loadCustomExamTemplates();
+  const preset = EXAM_TEMPLATES.find((t) => t.id === templateId);
+  const cleanName = name.trim() || preset?.name || 'قالب جديد';
+  const next: CustomExamTemplateMap = {
+    ...current,
+    [templateId]: {
+      name: cleanName,
+      examTemplate,
+      updatedAt: Date.now(),
+      isUserCreated: isUserCreated ?? !preset,
+    },
+  };
+  if (typeof window !== 'undefined') {
+    try {
+      window.localStorage.setItem(CUSTOM_TEMPLATES_KEY, JSON.stringify(next));
+    } catch {
+      // Ignore storage quota errors
+    }
+  }
+  return next;
+}
+
+export function deleteCustomExamTemplate(templateId: ExamTemplateId): CustomExamTemplateMap {
+  const current = loadCustomExamTemplates();
+  const next: CustomExamTemplateMap = { ...current };
+  delete next[templateId];
+  if (typeof window !== 'undefined') {
+    try {
+      window.localStorage.setItem(CUSTOM_TEMPLATES_KEY, JSON.stringify(next));
+    } catch {
+      // Ignore storage quota errors
+    }
+  }
+  return next;
+}
+
+export function resolveExamTemplates(customMap?: CustomExamTemplateMap): Array<{
+  id: ExamTemplateId;
+  name: string;
+  description: string;
+  badge: string;
+  isCustomized: boolean;
+  isUserCreated: boolean;
+}> {
+  const overrides = customMap ?? loadCustomExamTemplates();
+  const builtIns = EXAM_TEMPLATES.map((preset) => {
+    const custom = overrides[preset.id];
+    if (!custom) {
+      return {
+        id: preset.id,
+        name: preset.name,
+        description: preset.description,
+        badge: preset.badge,
+        isCustomized: false,
+        isUserCreated: false,
+      };
+    }
+    const exam = custom.examTemplate;
+    const badge =
+      exam.layout === 'science_table'
+        ? `جدول ${toArabicDigits((exam.tableRows ?? []).length)} صفاً`
+        : `${toArabicDigits(exam.questions.length)} أسئلة · ${toArabicDigits(
+            calculateTotalMarks(exam.questions)
+          )} درجة`;
+    return {
+      id: preset.id,
+      name: custom.name || preset.name,
+      description: preset.description,
+      badge,
+      isCustomized: true,
+      isUserCreated: false,
+    };
+  });
+
+  const userCreated = Object.entries(overrides)
+    .filter(([id]) => !isBuiltInTemplateId(id))
+    .map(([id, custom]) => {
+      const exam = custom.examTemplate;
+      const badge =
+        exam.layout === 'science_table'
+          ? `جدول ${toArabicDigits((exam.tableRows ?? []).length)} صفاً`
+          : `${toArabicDigits(exam.questions.length)} أسئلة · ${toArabicDigits(
+              calculateTotalMarks(exam.questions)
+            )} درجة`;
+      return {
+        id,
+        name: custom.name || 'قالب جديد',
+        description: 'قالب مخصص تم إنشاؤه وحفظه من قِبل المستخدم.',
+        badge,
+        isCustomized: true,
+        isUserCreated: true,
+      };
+    })
+    .sort((a, b) => (overrides[a.id]?.updatedAt ?? 0) - (overrides[b.id]?.updatedAt ?? 0));
+
+  return [...builtIns, ...userCreated];
+}
+
+export function cloneExamPaper(exam: ExamPaperData): ExamPaperData {
+  return JSON.parse(JSON.stringify(exam)) as ExamPaperData;
+}
+
 export function createExamDocumentFromTemplate(
-  templateId: ExamTemplateId = 'arabic'
+  templateId: ExamTemplateId = 'arabic',
+  options?: { useStablePresetId?: boolean; customMap?: CustomExamTemplateMap }
 ): StudyDocument {
-  const preset = EXAM_TEMPLATES.find((t) => t.id === templateId) ?? EXAM_TEMPLATES[0];
-  const examTemplate = preset.build();
+  const preset = EXAM_TEMPLATES.find((t) => t.id === templateId);
+  const overrides = options?.customMap ?? loadCustomExamTemplates();
+  const custom = overrides[templateId];
+  const fallbackPreset = preset ?? EXAM_TEMPLATES[0];
+  const examTemplate = custom ? cloneExamPaper(custom.examTemplate) : fallbackPreset.build();
+  const displayName = custom?.name?.trim() || (preset ? preset.name : 'قالب جديد');
   const titleParts = [examTemplate.examTitle.trim(), examTemplate.subject.trim()].filter(Boolean);
   return {
-    id: makeId('exam'),
-    title: titleParts.join(' — ') || preset.name,
+    id: options?.useStablePresetId ? getTemplatePresetDocId(templateId) : makeId('exam'),
+    title: options?.useStablePresetId
+      ? displayName
+      : titleParts.join(' — ') || displayName,
     category: 'أسئلة امتحانات',
-    typeLabel: preset.name,
+    typeLabel: displayName,
     content: formatExamPaperAsText(examTemplate),
     examTemplate,
-    updatedAt: Date.now(),
+    updatedAt: custom?.updatedAt ?? Date.now(),
     syncStatus: 'pending',
   };
 }

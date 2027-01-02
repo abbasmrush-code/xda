@@ -43,6 +43,7 @@ const QUESTION_TYPES: ExamQuestionType[] = [
 interface ExamTemplateEditorProps {
   doc: StudyDocument;
   defaultEditing?: boolean;
+  hideTopBar?: boolean;
   onChange: (doc: StudyDocument) => void;
   onBack: () => void;
   onSave: (doc: StudyDocument) => void;
@@ -66,6 +67,7 @@ export function ExamTemplateEditor(props: ExamTemplateEditorProps) {
 function StandardExamTemplateEditor({
   doc,
   defaultEditing = false,
+  hideTopBar = false,
   onChange,
   onBack,
   onSave,
@@ -172,7 +174,8 @@ function StandardExamTemplateEditor({
   return (
     <div className="space-y-4">
       {/* Compact Top Action Bar */}
-      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--outline-subtle)] pb-3">
+      {!hideTopBar && (
+        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--outline-subtle)] pb-3">
         <div className="flex items-center gap-2.5">
           <button
             type="button"
@@ -240,6 +243,7 @@ function StandardExamTemplateEditor({
           </button>
         </div>
       </div>
+      )}
 
       {/* Single Continuous Unified Exam Paper Sheet (Header -> Note -> Questions -> Teacher -> Footer) */}
       <div className="mx-auto w-full max-w-[820px]">
