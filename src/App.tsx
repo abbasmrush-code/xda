@@ -1301,39 +1301,55 @@ export default function App() {
       >
         {/* Top Bar: 52px gradient rounded-18px logo + bold split name + subtitle, and 46px circular white icon buttons */}
         <header className="sticky top-0 z-20 bg-[var(--surface)]/80 backdrop-blur-lg">
-          <div className="mx-auto flex max-w-[560px] items-center justify-between gap-3 px-[18px] py-3.5">
+          <div className="mx-auto flex max-w-[560px] items-center justify-between gap-2 px-[18px] py-2.5 sm:gap-3 sm:py-3">
             {/* Brand Lockup */}
             <button
               type="button"
               onClick={() => handleSelectNav('home')}
-              className="klt-press flex min-w-0 items-center gap-3 text-right"
+              className="klt-press flex min-w-0 items-center gap-2 text-right sm:gap-3"
             >
               <span
-                className="klt-grad-primary flex h-[52px] w-[52px] shrink-0 items-center justify-center rounded-[18px] text-[24px] font-black text-white shadow-[0_10px_24px_rgba(11,107,91,0.28)]"
+                className="klt-grad-primary flex h-[44px] w-[44px] shrink-0 items-center justify-center rounded-[15px] text-[21px] font-black text-white shadow-[0_10px_24px_rgba(11,107,91,0.28)] sm:h-[52px] sm:w-[52px] sm:rounded-[18px] sm:text-[24px]"
                 aria-hidden="true"
               >
                 ك
               </span>
               <span className="min-w-0">
-                <span className="block truncate text-[22px] font-black leading-tight tracking-tight text-[var(--on-surface)]">
+                <span className="block truncate text-[19px] font-black leading-tight tracking-tight text-[var(--on-surface)] sm:text-[22px]">
                   كلـ<span className="text-[var(--primary)]">مات</span>
                 </span>
-                <span className="mt-0.5 block truncate text-[11px] font-medium text-[var(--on-surface-variant)]">
+                <span className="mt-0.5 block truncate text-[10px] font-medium text-[var(--on-surface-variant)] sm:text-[11px]">
                   منظم الملفات والبحوث
                 </span>
               </span>
             </button>
 
-            {/* Opposite circular white 46px icon buttons */}
-            <div className="flex shrink-0 items-center gap-2">
+            {/* Compact connectivity pill + circular icon buttons */}
+            <div className="flex shrink-0 items-center gap-1.5 sm:gap-2">
+              <div
+                role="status"
+                aria-live="polite"
+                className={`no-print inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-full px-2 py-1 text-[10px] font-bold leading-none shadow-xs transition-colors sm:px-2.5 sm:py-1.5 sm:text-[11px] ${
+                  !isOnline
+                    ? 'bg-[#FBF0D7] text-[#B97D10]'
+                    : 'bg-[#DFF3E4] text-[#1C7A3D]'
+                }`}
+              >
+                {!isOnline ? (
+                  <WifiOff className="h-3 w-3 shrink-0 sm:h-3.5 sm:w-3.5" strokeWidth={2.2} />
+                ) : (
+                  <Wifi className="h-3 w-3 shrink-0 sm:h-3.5 sm:w-3.5" strokeWidth={2.2} />
+                )}
+                <span>{!isOnline ? 'غير متصل' : 'متصل بالإنترنت'}</span>
+              </div>
               <button
                 type="button"
                 onClick={() => setScannerOpen(true)}
                 aria-label="الماسح الضوئي (سكنر)"
                 title="سكنر المستندات"
-                className="klt-icon-btn inline-flex h-[46px] w-[46px] items-center justify-center text-[var(--primary)]"
+                className="klt-icon-btn inline-flex h-[40px] w-[40px] items-center justify-center text-[var(--primary)] sm:h-[46px] sm:w-[46px]"
               >
-                <ScanLine className="h-[20px] w-[20px]" strokeWidth={1.9} />
+                <ScanLine className="h-[18px] w-[18px] sm:h-[20px] sm:w-[20px]" strokeWidth={1.9} />
               </button>
               <button
                 type="button"
@@ -1348,16 +1364,16 @@ export default function App() {
                       ? 'القائمة — توجد تغييرات بانتظار المزامنة'
                       : 'القائمة'
                 }
-                className={`klt-icon-btn relative inline-flex h-[46px] w-[46px] items-center justify-center ${
+                className={`klt-icon-btn relative inline-flex h-[40px] w-[40px] items-center justify-center sm:h-[46px] sm:w-[46px] ${
                   sideMenuOpen
                     ? '!bg-[var(--pill-dark)] text-[var(--pill-dark-ink)]'
                     : 'text-[var(--on-surface)]'
                 }`}
               >
-                <Menu className="h-[20px] w-[20px]" strokeWidth={1.9} />
+                <Menu className="h-[18px] w-[18px] sm:h-[20px] sm:w-[20px]" strokeWidth={1.9} />
                 {(updateAvailable || (pendingCount > 0 && googleUser && accountsGranted)) && !sideMenuOpen && (
                   <span
-                    className="absolute right-2.5 top-2.5 h-2.5 w-2.5 rounded-full bg-[var(--accent)] ring-2 ring-[var(--surface-card)]"
+                    className="absolute right-2 top-2 h-2.5 w-2.5 rounded-full bg-[var(--accent)] ring-2 ring-[var(--surface-card)] sm:right-2.5 sm:top-2.5"
                     aria-hidden="true"
                   />
                 )}
@@ -1621,42 +1637,7 @@ export default function App() {
         )}
 
         {/* Main Workspace — constrained to 560px with 18px horizontal padding */}
-        <main className="mx-auto w-full max-w-[560px] flex-1 space-y-4 px-[18px] pt-1 pb-6">
-          {/* Unobtrusive Connectivity & Sync Status Capsule */}
-          <div className="no-print flex justify-center">
-            <div
-              role="status"
-              aria-live="polite"
-              className={`inline-flex max-w-full items-center gap-1.5 rounded-full px-3 py-1 text-[11px] font-bold shadow-xs transition-colors ${
-                isSyncing
-                  ? 'bg-[#E3EDF8] text-[#2B6CB0]'
-                  : !isOnline
-                    ? 'bg-[#FBF0D7] text-[#B97D10]'
-                    : 'bg-[#DFF3E4] text-[#1C7A3D]'
-              }`}
-            >
-              {isSyncing ? (
-                <RefreshCw className="h-3.5 w-3.5 shrink-0 animate-spin" strokeWidth={2.1} />
-              ) : !isOnline ? (
-                <WifiOff className="h-3.5 w-3.5 shrink-0" strokeWidth={2.1} />
-              ) : (
-                <Wifi className="h-3.5 w-3.5 shrink-0" strokeWidth={2.1} />
-              )}
-              <span className="truncate">
-                {isSyncing
-                  ? 'جارٍ المزامنة...'
-                  : !isOnline
-                    ? 'وضع بدون إنترنت (تُحفَظ البيانات محلياً)'
-                    : 'متصل بالإنترنت'}
-              </span>
-              {!isSyncing && pendingCount > 0 && (
-                <span className="font-mono-nums shrink-0 rounded-full bg-black/10 px-1.5 py-0.5 text-[10px] font-black leading-none">
-                  بانتظار المزامنة: {pendingCount}
-                </span>
-              )}
-            </div>
-          </div>
-
+        <main className="mx-auto w-full max-w-[560px] flex-1 space-y-4 px-[18px] pt-0 pb-6">
           {/* Sub-header for non-home views */}
           {showSearchBar && activeTab !== 'home' && (
             <div className="klt-fade-up space-y-3">
